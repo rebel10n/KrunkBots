@@ -41,6 +41,9 @@ def _as_range(val: Any, name: str, lo_default: float, hi_default: float) -> Tupl
     raise ValueError(f"config field '{name}' must be a number or [min, max] list")
 
 
+DEFAULT_PROXY_URL = "http://127.0.0.1:51680"
+
+
 @dataclass
 class TargetConfig:
     ws_url: str = "ws://127.0.0.1:21015/ws"
@@ -51,6 +54,8 @@ class TargetConfig:
     region: str = "SSS"
     timeout_s: float = 10.0
     allow_external: bool = False
+    proxy_url: Optional[str] = DEFAULT_PROXY_URL
+    x_forwarded_for: Optional[str] = None
 
 
 @dataclass
@@ -123,6 +128,19 @@ class SleeperConfig:
             raise ValueError(
                 f"refusing to connect to non-local host {parsed_ws.hostname!r} without allow_external=true"
             )
+        if self.target.proxy_url:
+            parsed_proxy = urlparse(self.target.proxy_url)
+            if parsed_proxy.scheme not in ("http", "https"):
+                raise ValueError(
+                    f"target.proxy_url must use http:// or https://, got {self.target.proxy_url!r}"
+                )
+            if not parsed_proxy.hostname:
+                raise ValueError(f"target.proxy_url missing hostname: {self.target.proxy_url!r}")
+            _ = parsed_proxy.port  # raises ValueError if invalid port
+        if self.target.x_forwarded_for is not None:
+            xff = self.target.x_forwarded_for
+            if "\r" in xff or "\n" in xff:
+                raise ValueError("target.x_forwarded_for must not contain CR or LF")
         if self.session.tick_rate_hz <= 0 or self.session.tick_rate_hz > 120:
             raise ValueError(f"session.tick_rate_hz out of range: {self.session.tick_rate_hz}")
         if self.session.max_duration_s <= 0 and self.session.max_ticks <= 0:
@@ -149,6 +167,8 @@ class SleeperConfig:
                 "region": self.target.region,
                 "timeout_s": self.target.timeout_s,
                 "allow_external": self.target.allow_external,
+                "proxy_url": self.target.proxy_url,
+                "x_forwarded_for": self.target.x_forwarded_for,
             },
             "maps": list(self.maps),
             "session": {
@@ -222,6 +242,8 @@ def load_config(path: Optional[Path] = None) -> SleeperConfig:
             region=str(t.get("region", TargetConfig.region)),
             timeout_s=float(t.get("timeout_s", TargetConfig.timeout_s)),
             allow_external=bool(t.get("allow_external", False)),
+            proxy_url=(str(t["proxy_url"]) if t.get("proxy_url") else None) if "proxy_url" in t else TargetConfig.proxy_url,
+            x_forwarded_for=str(t["x_forwarded_for"]) if t.get("x_forwarded_for") is not None else None,
         ),
         maps=[str(m) for m in (raw.get("maps") or ["Burg"])],
         session=SessionConfig(

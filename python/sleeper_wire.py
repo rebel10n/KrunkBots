@@ -17,7 +17,7 @@ import select
 import socket
 import ssl
 import struct
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 
@@ -280,10 +280,19 @@ class WsClient:
 
     _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-    def __init__(self, url: str, origin: Optional[str] = None, timeout_s: float = 10.0) -> None:
+    def __init__(
+        self,
+        url: str,
+        origin: Optional[str] = None,
+        timeout_s: float = 10.0,
+        proxy_url: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         self.url = url
         self.origin = origin
         self.timeout_s = timeout_s
+        self.proxy_url = proxy_url
+        self.extra_headers: Dict[str, str] = dict(extra_headers) if extra_headers else {}
         self.sock: Optional[socket.socket] = None
         self.buf = bytearray()
         self.closed = False
@@ -298,8 +307,44 @@ class WsClient:
         if parsed.query:
             target = f"{target}?{parsed.query}"
 
-        raw = socket.create_connection((host, port), timeout=self.timeout_s)
-        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if self.proxy_url:
+            p_parsed = urlparse(self.proxy_url)
+            if p_parsed.scheme not in ("http", "https") or not p_parsed.hostname:
+                raise ValueError(f"invalid proxy_url: {self.proxy_url!r}")
+            p_port = p_parsed.port or (443 if p_parsed.scheme == "https" else 80)
+            raw = socket.create_connection((p_parsed.hostname, p_port), timeout=self.timeout_s)
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            if p_parsed.scheme == "https":
+                p_ctx = ssl.create_default_context()
+                raw = p_ctx.wrap_socket(raw, server_hostname=p_parsed.hostname)
+            c_headers = [
+                f"CONNECT {host}:{port} HTTP/1.1",
+                f"Host: {host}:{port}",
+            ]
+            if p_parsed.username is not None:
+                creds = f"{p_parsed.username}:{p_parsed.password or ''}".encode("utf-8")
+                c_headers.append(f"Proxy-Authorization: Basic {base64.b64encode(creds).decode('ascii')}")
+            raw.sendall(("\r\n".join(c_headers) + "\r\n\r\n").encode("ascii"))
+            p_buf = bytearray()
+            while b"\r\n\r\n" not in p_buf:
+                chunk = raw.recv(4096)
+                if not chunk:
+                    raw.close()
+                    raise ConnectionError("EOF during HTTP CONNECT proxy handshake")
+                p_buf.extend(chunk)
+                if len(p_buf) > 65536:
+                    raw.close()
+                    raise ConnectionError("HTTP CONNECT proxy response header too large")
+            p_idx = p_buf.index(b"\r\n\r\n")
+            status_line = bytes(p_buf[:p_idx]).decode("latin-1").split("\r\n", 1)[0]
+            parts = status_line.split(" ", 2)
+            if len(parts) < 2 or parts[1] != "200":
+                raw.close()
+                raise ConnectionError(f"HTTP CONNECT proxy rejected {host}:{port}: {status_line}")
+            self.buf.extend(p_buf[p_idx + 4 :])
+        else:
+            raw = socket.create_connection((host, port), timeout=self.timeout_s)
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         if use_tls:
             ctx = ssl.create_default_context()
             self.sock = ctx.wrap_socket(raw, server_hostname=host)
@@ -321,6 +366,10 @@ class WsClient:
         ]
         if self.origin:
             headers.append(f"Origin: {self.origin}")
+        for h_name, h_val in self.extra_headers.items():
+            if "\r" in h_name or "\n" in h_name or "\r" in h_val or "\n" in h_val:
+                raise ValueError(f"invalid CRLF in WebSocket header {h_name!r}")
+            headers.append(f"{h_name}: {h_val}")
         req = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii")
         self.sock.sendall(req)
 

@@ -119,8 +119,24 @@ class LabelTable:
         return ("UNKNOWN", False, "unproven_wire_is_bot_false")
 
 
-def _http_get_json(url: str, timeout_s: float) -> Any:
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+def _http_get_json(
+    url: str,
+    timeout_s: float,
+    proxy_url: Optional[str] = None,
+    x_forwarded_for: Optional[str] = None,
+) -> Any:
+    headers = {"Accept": "application/json"}
+    if x_forwarded_for is not None:
+        if "\r" in x_forwarded_for or "\n" in x_forwarded_for:
+            raise ValueError("x_forwarded_for must not contain CR or LF")
+        headers["X-Forwarded-For"] = x_forwarded_for
+    req = urllib.request.Request(url, headers=headers)
+    if proxy_url:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+        )
+        with opener.open(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8"))
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -132,7 +148,12 @@ def _resolve_game_id(cfg: SleeperConfig) -> str:
     parsed = urlparse(cfg.target.ws_url)
     host = parsed.hostname or "127.0.0.1"
     try:
-        data = _http_get_json(f"{base}/game-list?hostname={host}", cfg.target.timeout_s)
+        data = _http_get_json(
+            f"{base}/game-list?hostname={host}",
+            cfg.target.timeout_s,
+            proxy_url=cfg.target.proxy_url,
+            x_forwarded_for=cfg.target.x_forwarded_for,
+        )
         games = data.get("games") if isinstance(data, dict) else None
         if isinstance(games, list) and games:
             first = games[0]
@@ -143,7 +164,12 @@ def _resolve_game_id(cfg: SleeperConfig) -> str:
     except Exception:
         pass
     try:
-        data = _http_get_json(f"{base}/seek-game?hostname={host}", cfg.target.timeout_s)
+        data = _http_get_json(
+            f"{base}/seek-game?hostname={host}",
+            cfg.target.timeout_s,
+            proxy_url=cfg.target.proxy_url,
+            x_forwarded_for=cfg.target.x_forwarded_for,
+        )
         if isinstance(data, dict) and data.get("gameId"):
             return str(data["gameId"])
     except Exception:
@@ -422,7 +448,18 @@ class SleeperCollector:
                     if self.reconnect_count > self.cfg.session.max_reconnects:
                         break
                     self._reset_conn_state()
-                    ws = WsClient(ws_url, origin=self.cfg.target.origin, timeout_s=self.cfg.target.timeout_s)
+                    extra_headers = (
+                        {"X-Forwarded-For": self.cfg.target.x_forwarded_for}
+                        if self.cfg.target.x_forwarded_for
+                        else None
+                    )
+                    ws = WsClient(
+                        ws_url,
+                        origin=self.cfg.target.origin,
+                        timeout_s=self.cfg.target.timeout_s,
+                        proxy_url=self.cfg.target.proxy_url,
+                        extra_headers=extra_headers,
+                    )
                     try:
                         ws.connect()
                         backoff_s = self.cfg.session.reconnect_backoff_s
@@ -683,6 +720,8 @@ def main() -> int:
     p.add_argument("--game-id", type=str, default=None, help="Override target.game_id")
     p.add_argument("--duration", type=float, default=None, help="Override session.max_duration_s")
     p.add_argument("--staging-dir", type=str, default=None, help="Override output.staging_dir")
+    p.add_argument("--proxy", type=str, default=None, help="Override target.proxy_url (pass empty string to disable)")
+    p.add_argument("--x-forwarded-for", type=str, default=None, help="Override target.x_forwarded_for header")
     p.add_argument("--label-mode", type=str, choices=("server_state", "unknown"), default=None)
     p.add_argument("--verify", action="store_true", help="Verify produced shard via compile_dataset.py")
     p.add_argument("--verify-only", type=Path, default=None, help="Verify an existing shard and exit")
@@ -704,6 +743,10 @@ def main() -> int:
         cfg.session.max_duration_s = args.duration
     if args.staging_dir:
         cfg.output.staging_dir = args.staging_dir
+    if args.proxy is not None:
+        cfg.target.proxy_url = args.proxy or None
+    if args.x_forwarded_for is not None:
+        cfg.target.x_forwarded_for = args.x_forwarded_for or None
     if args.label_mode:
         cfg.label.mode = args.label_mode
     cfg.validate()

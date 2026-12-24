@@ -7,7 +7,9 @@
     "origin": "http://127.0.0.1:21015",
     "region": "SSS",
     "timeout_s": 10.0,
-    "allow_external": false
+    "allow_external": false,
+    "proxy_url": "http://127.0.0.1:51680",
+    "x_forwarded_for": null
   },
   "maps": [
     "Burg",
