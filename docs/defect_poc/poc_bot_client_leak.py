@@ -41,7 +41,7 @@ has_snapshot_leak = bool(
     re.search(r"policy=\{fmt\}\s+path=\{path\}\s+sha256=\{sha\}", kr_cmd)
     and re.search(r"id=\{\}\s+tier=\{\:\?\}\s+behavior=\{\:\?\}", kr_cmd)
 )
-has_auth_gate = "is_admin" in kr_cmd or "is_dev" in kr_cmd or "require_dev" in kr_cmd
+has_auth_gate = "is_admin" in kr_cmd or "is_dev" in kr_cmd or "require_dev" in kr_cmd or "is_operator" in kr_cmd
 check(
     "LEAK-01",
     "CRITICAL",

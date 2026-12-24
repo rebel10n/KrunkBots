@@ -286,6 +286,7 @@ version = "0.1.0"
 name = "krunkbots-harness"
 version = "0.1.0"
 dependencies = [
+ "kr-bots",
  "kr-console",
  "kr-server",
  "serde",
