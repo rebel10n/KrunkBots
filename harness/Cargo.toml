@@ -1,0 +1,11 @@
+[package]
+name = "krunkbots-harness"
+version = "0.1.0"
+edition = "2021"
+description = "Authoritative head-to-head bot evaluation and bhop authenticity harness for KrunkNative"
+
+[dependencies]
+kr-server = { path = "/home/dev/src/KrunkRust/engine/kr-server" }
+kr-console = { path = "/home/dev/src/KrunkRust/engine/kr-console" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

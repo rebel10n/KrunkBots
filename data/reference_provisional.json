@@ -1,0 +1,35 @@
+{
+  "reference_id": "provisional_v0",
+  "provisional": true,
+  "created_date": "2026-12-24",
+  "tick_rate_hz": 30,
+  "class_index": 0,
+  "warning": "PROVISIONAL synthetic reference only. Replace with real human server telemetry (reference_human_v1.json) before making human-authenticity claims.",
+  "ideal_flat_bhop_ms": 966.6667,
+  "ref_jump_interval_error_ms": 58.0,
+  "ref_imperfection_rate": 0.22,
+  "jump_interval_ms_samples": [
+    933.3, 966.7, 966.7, 966.7, 1000.0, 1000.0, 1000.0, 1000.0,
+    1033.3, 1033.3, 1033.3, 1066.7, 1066.7, 1100.0, 1133.3, 1166.7,
+    1200.0, 1266.7, 1333.3, 1400.0
+  ],
+  "strafe_angle_deg_samples": [
+    4.0, 8.0, 11.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0,
+    28.0, 30.0, 33.0, 36.0, 40.0, 45.0, 52.0, 60.0, 72.0, 85.0
+  ],
+  "speed_curve_bins_1s_ups": [
+    68.0, 96.0, 118.0, 134.0, 145.0, 152.0, 156.0, 158.0, 158.0, 155.0
+  ],
+  "scoring_scales": {
+    "w_jump_w1": 0.30,
+    "w_strafe_w1": 0.20,
+    "w_speed_curve": 0.20,
+    "w_imperfection": 0.15,
+    "w_timing_err": 0.15,
+    "sigma_jump_ms": 120.0,
+    "sigma_strafe_deg": 25.0,
+    "sigma_speed_rel": 0.35,
+    "sigma_imp": 0.20,
+    "sigma_err_ms": 100.0
+  }
+}
