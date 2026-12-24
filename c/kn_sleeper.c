@@ -76,6 +76,53 @@ enum {
 #define MAX_PLAYERS   256
 #define MAX_ERRORS     64
 #define MAX_WEPS       64
+#define SHARD_SCHEMA_VERSION 2
+#define SHARD_MAX_SESSION_BYTES (16u * 1024u * 1024u)
+
+enum {
+    TITLE_PROFILE_KRUNK = 1,
+    TITLE_PROFILE_KRUNKER = 2
+};
+
+static int parse_title_arg(const char *s, int *out_profile_id, const char **out_canon) {
+    if (!s || !*s) return -1;
+    if (strcmp(s, "krunk") == 0 || strcmp(s, "krunk.io") == 0) {
+        if (out_profile_id) *out_profile_id = TITLE_PROFILE_KRUNK;
+        if (out_canon) *out_canon = "krunk";
+        return 0;
+    }
+    if (strcmp(s, "krunker") == 0 || strcmp(s, "krunker.io") == 0) {
+        if (out_profile_id) *out_profile_id = TITLE_PROFILE_KRUNKER;
+        if (out_canon) *out_canon = "krunker";
+        return 0;
+    }
+    return -1;
+}
+
+static void generate_session_nonce(char out_hex[33]) {
+    uint8_t raw[16];
+    int got = 0;
+    int ufd = open("/dev/urandom", O_RDONLY);
+    if (ufd >= 0) {
+        ssize_t n = read(ufd, raw, sizeof(raw));
+        close(ufd);
+        if (n == (ssize_t)sizeof(raw)) got = 1;
+    }
+    if (!got) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t a = ((uint64_t)ts.tv_sec << 32) ^ (uint64_t)ts.tv_nsec ^ ((uint64_t)getpid() * 2654435761ULL);
+        uint64_t b = a ^ 0x9e3779b97f4a7c15ULL;
+        memcpy(raw, &a, 8);
+        memcpy(raw + 8, &b, 8);
+    }
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) {
+        out_hex[i * 2] = hex[(raw[i] >> 4) & 0x0f];
+        out_hex[i * 2 + 1] = hex[raw[i] & 0x0f];
+    }
+    out_hex[32] = '\0';
+}
 
 static const char LOAD_IN_REFUSAL[] = "Loading the map...";
 
@@ -333,11 +380,16 @@ typedef struct {
     float hp;
     int32_t max_hp;
     float pos[3];
+    float yaw;
+    float pitch;
     float anchor_pos[3];
     int has_anchor;
     double first_t;
     double last_move_t;
     double last_state_log_t;
+    int64_t last_t_ms;
+    int has_last_t_ms;
+    uint32_t shard_input_seq;
     double stuck_dur_s;
     int stuck_events;
     double dist_walked;
@@ -359,6 +411,8 @@ typedef struct {
 typedef struct {
     const char *host;
     int port;
+    const char *title;
+    int profile_id;
     const char *lobby_id;
     const char *name;
     double duration_s;
@@ -437,7 +491,35 @@ typedef struct {
     int error_count;
 
     FILE *shard_fp;
+    int shard_failed;
+    size_t shard_bytes;
+    uint64_t shard_records;
+    uint64_t dropped_samples;
+    char session_nonce[33];
+    const char *title;
+    int profile_id;
+    const char *match_id;
 } SleeperState;
+
+static int shard_write_line(SleeperState *st, const char *line, size_t len) {
+    if (!st->shard_fp || st->shard_failed) {
+        st->dropped_samples++;
+        return 0;
+    }
+    if (st->shard_bytes + len > SHARD_MAX_SESSION_BYTES) {
+        st->shard_failed = 1;
+        st->dropped_samples++;
+        return 0;
+    }
+    if (fwrite(line, 1, len, st->shard_fp) != len) {
+        st->shard_failed = 1;
+        st->dropped_samples++;
+        return 0;
+    }
+    st->shard_bytes += len;
+    st->shard_records++;
+    return 1;
+}
 
 static int kn_send_pkt(int fd, uint8_t type, const uint8_t *payload, uint16_t len) {
     uint8_t frame[3 + 1024];
@@ -646,7 +728,15 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
         uint8_t active = payload[8];
         float pos[3] = {rd_f32_le(payload + 13), rd_f32_le(payload + 17), rd_f32_le(payload + 21)};
         float vel[3] = {rd_f32_le(payload + 25), rd_f32_le(payload + 29), rd_f32_le(payload + 33)};
+        float yaw = rd_f32_le(payload + 37);
+        float pitch = rd_f32_le(payload + 41);
         (void)STATE_V2_LEN;
+        if (!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]) ||
+            !isfinite(vel[0]) || !isfinite(vel[1]) || !isfinite(vel[2]) ||
+            !isfinite(yaw) || !isfinite(pitch)) {
+            st->dropped_samples++;
+            return;
+        }
         PlayerTrack *p = get_or_add_player(st, uid, dt);
         if (p) {
             if (p->active && active) {
@@ -654,6 +744,8 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                 if (d < 200.0 && isfinite(d)) p->dist_walked += d;
             }
             memcpy(p->pos, pos, sizeof(pos));
+            p->yaw = yaw;
+            p->pitch = pitch;
             p->active = active ? 1 : 0;
             if (active) {
                 if (!p->has_anchor || dist3(p->anchor_pos, pos) > 10.0) {
@@ -666,18 +758,59 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                     p->stuck_events++;
                     st->stuck_events_count++;
                     p->last_move_t = dt;
-                    if (st->shard_fp) {
-                        fprintf(st->shard_fp,
-                                "{\"ev\":\"stuck\",\"t\":%.3f,\"uid\":%d,\"dur_s\":%.2f,\"pos\":[%.1f,%.1f,%.1f]}\n",
-                                dt, uid, dur, pos[0], pos[1], pos[2]);
+                    if (st->shard_fp && !st->shard_failed) {
+                        char sbuf[512];
+                        int slen = snprintf(
+                            sbuf, sizeof(sbuf),
+                            "{\"ev\":\"stuck\",\"schema_version\":%d,\"title\":\"%s\",\"profile_id\":%d,"
+                            "\"t\":%.3f,\"uid\":%d,\"dur_s\":%.2f,\"pos\":[%.1f,%.1f,%.1f]}\n",
+                            SHARD_SCHEMA_VERSION,
+                            st->title ? st->title : "krunk",
+                            st->profile_id ? st->profile_id : TITLE_PROFILE_KRUNK,
+                            dt, uid, dur, pos[0], pos[1], pos[2]);
+                        if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                            (void)shard_write_line(st, sbuf, (size_t)slen);
+                        }
                     }
                 }
-                if (st->shard_fp && dt - p->last_state_log_t >= 0.25) {
+                if (st->shard_fp && !st->shard_failed &&
+                    (!p->has_last_t_ms || dt - p->last_state_log_t >= 0.25)) {
+                    double client_dt_ms = p->has_last_t_ms ? (dt - p->last_state_log_t) * 1000.0 : 33.33;
+                    if (!isfinite(client_dt_ms) || client_dt_ms <= 0.0) client_dt_ms = 33.33;
+                    int64_t t_ms = (int64_t)llround(dt * 1000.0);
+                    if (p->has_last_t_ms && t_ms <= p->last_t_ms) {
+                        t_ms = p->last_t_ms + 1;
+                    }
+                    float hp_val = isfinite(p->hp) ? p->hp : 100.0f;
+                    p->last_t_ms = t_ms;
+                    p->has_last_t_ms = 1;
                     p->last_state_log_t = dt;
-                    fprintf(st->shard_fp,
-                            "{\"ev\":\"state\",\"t\":%.3f,\"uid\":%d,\"active\":1,"
-                            "\"pos\":[%.2f,%.2f,%.2f],\"vel\":[%.2f,%.2f,%.2f]}\n",
-                            dt, uid, pos[0], pos[1], pos[2], vel[0], vel[1], vel[2]);
+                    p->shard_input_seq++;
+
+                    char sbuf[1024];
+                    int slen = snprintf(
+                        sbuf, sizeof(sbuf),
+                        "{\"ev\":\"state\",\"schema_version\":%d,\"title\":\"%s\",\"profile_id\":%d,"
+                        "\"match_id\":\"%s\",\"round_id\":\"r0\",\"player_id\":%d,\"uid\":%d,"
+                        "\"t\":%.3f,\"t_ms\":%lld,\"input_seq\":%u,\"client_dt_ms\":%.2f,\"active\":1,"
+                        "\"pos\":[%.2f,%.2f,%.2f],\"vel\":[%.2f,%.2f,%.2f],"
+                        "\"yaw\":%.4f,\"pitch\":%.4f,\"hp\":%.1f,"
+                        "\"session_nonce\":\"%s\",\"dropped_samples\":%llu,"
+                        "\"human_proof\":{\"attested_env\":false,\"origin_verified\":false,"
+                        "\"crypto_verified\":false,\"attestation_kind\":\"c11_sleeper_client\","
+                        "\"session_nonce\":\"%s\"}}\n",
+                        SHARD_SCHEMA_VERSION,
+                        st->title ? st->title : "krunk",
+                        st->profile_id ? st->profile_id : TITLE_PROFILE_KRUNK,
+                        st->match_id ? st->match_id : "kn-lobby",
+                        uid, uid, dt, (long long)t_ms, (unsigned)p->shard_input_seq, client_dt_ms,
+                        pos[0], pos[1], pos[2], vel[0], vel[1], vel[2],
+                        yaw, pitch, hp_val,
+                        st->session_nonce, (unsigned long long)st->dropped_samples,
+                        st->session_nonce);
+                    if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                        (void)shard_write_line(st, sbuf, (size_t)slen);
+                    }
                 }
             } else {
                 p->has_anchor = 0;
@@ -906,7 +1039,13 @@ static void write_summary_json(FILE *fp, const SleeperConfig *cfg, const Sleeper
     }
 
     fprintf(fp, "{");
-    fprintf(fp, "\"host\":"); json_escape(fp, cfg->host);
+    fprintf(fp, "\"schema_version\":%d", SHARD_SCHEMA_VERSION);
+    fprintf(fp, ",\"title\":"); json_escape(fp, cfg->title ? cfg->title : "krunk");
+    fprintf(fp, ",\"profile_id\":%d", cfg->profile_id ? cfg->profile_id : TITLE_PROFILE_KRUNK);
+    fprintf(fp, ",\"session_nonce\":"); json_escape(fp, st->session_nonce);
+    fprintf(fp, ",\"shard_records\":%llu,\"dropped_samples\":%llu",
+            (unsigned long long)st->shard_records, (unsigned long long)st->dropped_samples);
+    fprintf(fp, ",\"host\":"); json_escape(fp, cfg->host);
     fprintf(fp, ",\"port\":%d", cfg->port);
     fprintf(fp, ",\"lobby_id\":"); json_escape(fp, cfg->lobby_id);
     fprintf(fp, ",\"elapsed_s\":%.2f", st->elapsed_s);
@@ -1013,6 +1152,10 @@ static int run_kn_session(const SleeperConfig *cfg, SleeperState *st_out) {
     SleeperState *st = (SleeperState *)calloc(1, sizeof(SleeperState));
     if (!st) return 1;
     st->fd = -1;
+    st->title = (cfg->title && *cfg->title) ? cfg->title : "krunk";
+    st->profile_id = cfg->profile_id ? cfg->profile_id : TITLE_PROFILE_KRUNK;
+    st->match_id = (cfg->lobby_id && *cfg->lobby_id) ? cfg->lobby_id : "kn-lobby";
+    generate_session_nonce(st->session_nonce);
 
     if (cfg->out_dir && *cfg->out_dir) {
         if (ensure_dir(cfg->out_dir, 0750) != 0) {
@@ -1029,6 +1172,13 @@ static int run_kn_session(const SleeperConfig *cfg, SleeperState *st_out) {
             free(st);
             return 1;
         }
+        struct stat ssb;
+        if (fstat(sfd, &ssb) != 0 || !S_ISREG(ssb.st_mode) || ssb.st_nlink != 1) {
+            fprintf(stderr, "error: shard security check failed (regular file with nlink==1 required)\n");
+            close(sfd);
+            free(st);
+            return 1;
+        }
         st->shard_fp = fdopen(sfd, "w");
         if (!st->shard_fp) {
             close(sfd);
@@ -1036,7 +1186,9 @@ static int run_kn_session(const SleeperConfig *cfg, SleeperState *st_out) {
             return 1;
         }
         fprintf(st->shard_fp,
-                "{\"ev\":\"meta\",\"schema\":\"c11_sleeper_v1\",\"host\":");
+                "{\"ev\":\"meta\",\"schema_version\":%d,\"schema\":\"c11_sleeper_v2\","
+                "\"title\":\"%s\",\"profile_id\":%d,\"session_nonce\":\"%s\",\"host\":",
+                SHARD_SCHEMA_VERSION, st->title, st->profile_id, st->session_nonce);
         json_escape(st->shard_fp, cfg->host);
         fprintf(st->shard_fp, ",\"port\":%d,\"lobby_id\":", cfg->port);
         json_escape(st->shard_fp, cfg->lobby_id);
@@ -1209,6 +1361,11 @@ static int run_kn_protocol_self_test(void) {
             wr_i32_le(p + 0, 10001); p[8] = 1; wr_f32_le(p + 13, 25.0f);
             (void)kn_send_pkt(cfd, PKT_STATE, p, STATE_V1_LEN);
 
+            /* STATE with non-finite float (must be dropped and increment dropped_samples) */
+            memset(p, 0, STATE_V1_LEN);
+            wr_i32_le(p + 0, 10001); p[8] = 1; wr_f32_le(p + 13, NAN);
+            (void)kn_send_pkt(cfd, PKT_STATE, p, STATE_V1_LEN);
+
             /* SHOT (first=1) from bot 1 */
             memset(p, 0, SHOT_LEN);
             wr_i32_le(p + 0, 10001); wr_i32_le(p + 4, 2); p[30] = 1;
@@ -1254,14 +1411,26 @@ static int run_kn_protocol_self_test(void) {
     close(rfd);
     unlink(reg_path);
 
+    char shard_path[] = "/tmp/kn_sleeper_selftest_shard_XXXXXX";
+    int shfd = mkstemp(shard_path);
+    if (shfd < 0) {
+        close(lfd);
+        return 1;
+    }
+    close(shfd);
+    unlink(shard_path);
+
     SleeperConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.host = "127.0.0.1";
     cfg.port = port;
+    cfg.title = "krunk";
+    cfg.profile_id = TITLE_PROFILE_KRUNK;
     cfg.lobby_id = "selftest";
     cfg.name = "sleeper_test";
     cfg.duration_s = 1.0;
     cfg.respawn = 1;
+    cfg.shard_path = shard_path;
     cfg.registry_path = reg_path;
     snprintf(cfg.session_id, sizeof(cfg.session_id), "selftest-1");
 
@@ -1272,17 +1441,41 @@ static int run_kn_protocol_self_test(void) {
     waitpid(pid, &wstatus, 0);
     close(lfd);
 
-    struct stat sb;
+    struct stat sb, shsb;
     int perms_ok = (stat(reg_path, &sb) == 0 && (sb.st_mode & 0777) == 0600);
+    int shard_ok = (stat(shard_path, &shsb) == 0 && (shsb.st_mode & 0777) == 0640);
+    char shard_buf[8192];
+    size_t shard_n = 0;
+    if (shard_ok) {
+        FILE *sfp = fopen(shard_path, "r");
+        if (sfp) {
+            shard_n = fread(shard_buf, 1, sizeof(shard_buf) - 1, sfp);
+            shard_buf[shard_n] = '\0';
+            fclose(sfp);
+        }
+    }
     unlink(reg_path);
+    unlink(shard_path);
 
-    if (rc != 0 || !perms_ok || st.kills_total != 1 || st.bot_kills != 1 ||
+    int schema_ok = shard_ok &&
+        strstr(shard_buf, "\"schema_version\":2") != NULL &&
+        strstr(shard_buf, "\"title\":\"krunk\"") != NULL &&
+        strstr(shard_buf, "\"profile_id\":1") != NULL &&
+        strstr(shard_buf, "\"player_id\":10001") != NULL &&
+        strstr(shard_buf, "\"input_seq\":1") != NULL &&
+        strstr(shard_buf, "\"human_proof\":") != NULL &&
+        strstr(shard_buf, "\"session_nonce\":") != NULL &&
+        strstr(shard_buf, "nan") == NULL;
+
+    if (rc != 0 || !perms_ok || !schema_ok || st.dropped_samples != 1 ||
+        st.kills_total != 1 || st.bot_kills != 1 ||
         st.wallbangs != 0 || st.team_kills != 0 || st.headshots != 1 ||
         st.bot_shots_first != 1 || st.bot_shot_rays != 1 || st.pkt_hit_events != 1 ||
         st.hit_events_total != 1 || fabs(st.damage_total - 35.0) > 0.1 ||
         st.end_events != 1 || st.bot_leaves != 1 || !st.has_timer) {
-        fprintf(stderr, "FAIL: kn protocol self-test mismatch (rc=%d perms=%d kills=%d shots=%d dmg=%.1f)\n",
-                rc, perms_ok, st.kills_total, st.bot_shots_first, st.damage_total);
+        fprintf(stderr, "FAIL: kn protocol self-test mismatch (rc=%d perms=%d schema=%d dropped=%llu kills=%d shots=%d dmg=%.1f)\n",
+                rc, perms_ok, schema_ok, (unsigned long long)st.dropped_samples,
+                st.kills_total, st.bot_shots_first, st.damage_total);
         return 1;
     }
     return 0;
@@ -1365,16 +1558,27 @@ static int run_self_test(void) {
     int wstatus = 0;
     waitpid(pid, &wstatus, 0);
 
+    int pid_krunk = 0, pid_krunker = 0;
+    const char *c_krunk = NULL, *c_krunker = NULL;
+    if (parse_title_arg("krunk", &pid_krunk, &c_krunk) != 0 || pid_krunk != TITLE_PROFILE_KRUNK || strcmp(c_krunk, "krunk") != 0 ||
+        parse_title_arg("krunker", &pid_krunker, &c_krunker) != 0 || pid_krunker != TITLE_PROFILE_KRUNKER || strcmp(c_krunker, "krunker") != 0 ||
+        parse_title_arg("bogus", NULL, NULL) == 0) {
+        fprintf(stderr, "FAIL: --title selector parsing\n");
+        return 1;
+    }
+
     if (run_kn_protocol_self_test() != 0) return 1;
 
-    printf("PASS: kn_sleeper self-test (default_proxy=%s, CONNECT tunnel, XFF, CRLF reject, KN binary opcodes, 0600 registry)\n", DEFAULT_PROXY_URL);
+    printf("PASS: kn_sleeper self-test (default_proxy=%s, title={krunk,krunker}, v2_shard_schema, CONNECT tunnel, XFF, CRLF reject, KN binary opcodes, 0600 registry)\n", DEFAULT_PROXY_URL);
     return 0;
 }
 
 int main(int argc, char **argv) {
     const char *ws_url = NULL;
     const char *proxy_url = DEFAULT_PROXY_URL;
-    const char *origin = "https://rust.krunk.io";
+    const char *origin = NULL;
+    const char *title = "krunk";
+    int profile_id = TITLE_PROFILE_KRUNK;
     const char *xff = NULL;
     const char *host = NULL;
     int port = 0;
@@ -1390,6 +1594,12 @@ int main(int argc, char **argv) {
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--self-test") == 0) self_test = 1;
+        else if (strcmp(argv[i], "--title") == 0 && i + 1 < argc) {
+            if (parse_title_arg(argv[++i], &profile_id, &title) != 0) {
+                fprintf(stderr, "error: --title must be 'krunk' or 'krunker'\n");
+                return 1;
+            }
+        }
         else if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) ws_url = argv[++i];
         else if (strcmp(argv[i], "--proxy") == 0 && i + 1 < argc) proxy_url = argv[++i];
         else if (strcmp(argv[i], "--origin") == 0 && i + 1 < argc) origin = argv[++i];
@@ -1407,12 +1617,15 @@ int main(int argc, char **argv) {
         else {
             fprintf(stderr,
                     "usage: %s [--self-test]\n"
-                    "       %s --host IP --port PORT [--duration S] [--name N] [--lobby-id ID]\n"
+                    "       %s --host IP --port PORT [--title krunk|krunker] [--duration S] [--name N] [--lobby-id ID]\n"
                     "          [--out-dir DIR] [--registry FILE] [--summary-out FILE] [--spectate] [--no-respawn]\n"
-                    "       %s --url ws://... [--proxy http://127.0.0.1:51680] [--xff IP] [--origin URL]\n",
+                    "       %s --url ws://... [--title krunk|krunker] [--proxy http://127.0.0.1:51680] [--xff IP] [--origin URL]\n",
                     argv[0], argv[0], argv[0]);
             return 1;
         }
+    }
+    if (!origin) {
+        origin = (profile_id == TITLE_PROFILE_KRUNKER) ? "https://krunker.io" : "https://rust.krunk.io";
     }
     if (self_test) return run_self_test();
 
@@ -1425,6 +1638,8 @@ int main(int argc, char **argv) {
 
         cfg.host = host;
         cfg.port = port;
+        cfg.title = title;
+        cfg.profile_id = profile_id;
         cfg.duration_s = (duration_s > 0.0) ? duration_s : 45.0;
         cfg.name = name;
         if (!lobby_id || !*lobby_id) {
@@ -1436,10 +1651,10 @@ int main(int argc, char **argv) {
         cfg.spectate = spectate;
         cfg.respawn = respawn;
         cfg.out_dir = out_dir;
-        snprintf(cfg.session_id, sizeof(cfg.session_id), "c11-%d-%lld", port, ts);
+        snprintf(cfg.session_id, sizeof(cfg.session_id), "c11-%s-%d-%lld", title, port, ts);
 
         if (out_dir && *out_dir) {
-            snprintf(shard_buf, sizeof(shard_buf), "%s/sleeper_c11_%d_%lld.jsonl", out_dir, port, ts);
+            snprintf(shard_buf, sizeof(shard_buf), "%s/sleeper_c11_%s_%d_%lld.jsonl", out_dir, title, port, ts);
             cfg.shard_path = shard_buf;
             if (!registry_path) {
                 snprintf(reg_buf, sizeof(reg_buf), "%s/peer_bot_registry.json", out_dir);
