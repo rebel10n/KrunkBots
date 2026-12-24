@@ -22,25 +22,27 @@ if str(ROOT / "python") not in sys.path:
 if str(ROOT / "harness") not in sys.path:
     sys.path.insert(0, str(ROOT / "harness"))
 
-from aim_reaction_combat import (
-    AR_DAMAGE_BODY,
-    AR_FIRE_INTERVAL_S,
+from aim_curriculum_drills import (
+    AR_DAMAGE,
+    AR_FIRE_COOLDOWN_S,
     AR_MAG_SIZE,
-    AR_RECOIL_DECAY_PER_MS,
-    AR_RECOIL_KICK_RAD,
-    AR_RELOAD_S,
-    DT_S,
-    MAX_AIM_PITCH_RATE_RAD_S,
-    MAX_AIM_YAW_RATE_RAD_S,
+    AR_RECOIL_KICK,
+    AR_RECOIL_RECOVER_Y,
+    angles_to_point,
+)
+from aim_metrics import DT_S
+from aim_reaction_combat import (
     PLAYER_AIM_Y_OFFSET,
     PLAYER_EYE_HEIGHT_U,
     PLAYER_HEIGHT_U,
     PLAYER_RADIUS_U,
+    SIMBOTS_MAX_AIM_PITCH_RATE,
+    SIMBOTS_MAX_AIM_YAW_RATE,
     SIMBOTS_PRO_FIRE_GATE_RAD,
     HumanReactionBuffer,
     HumanReactionConfig,
-    angles_to_point,
 )
+AR_RELOAD_S = 1.20
 from aim_trainer import AimRewardWeights, AimStage, AIM_CURRICULUM_STAGES
 from map_geometry_loader import DEFAULT_GEOM_DIR, OFFICIAL_MAP_SLUGS, RealMapWorld
 from trainer import build_feature_vector, wrap_pi
@@ -449,7 +451,7 @@ class RealMapCombatAimEnv:
         self.wall_hits = 0
         self.buffer.reset()
         self._spawn_pair(rng)
-        reacted = self.buffer.observe(self.target_id, self.target_has_los, DT_S, rng)
+        reacted = self.buffer.update(self.target_has_los, self.target_id, DT_S, rng)
         return self._obs(reacted)
 
     def step(
@@ -463,8 +465,8 @@ class RealMapCombatAimEnv:
         rng: random.Random,
     ) -> Tuple[np.ndarray, float, bool, Dict[str, Any]]:
         self.tick += 1
-        max_dy = MAX_AIM_YAW_RATE_RAD_S * DT_S
-        max_dp = MAX_AIM_PITCH_RATE_RAD_S * DT_S
+        max_dy = SIMBOTS_MAX_AIM_YAW_RATE * DT_S
+        max_dp = SIMBOTS_MAX_AIM_PITCH_RATE * DT_S
         self.bot_yaw = wrap_pi(self.bot_yaw + max(-1.0, min(1.0, dyaw_norm)) * max_dy)
         self.bot_pitch = max(-1.45, min(1.45, self.bot_pitch + max(-1.0, min(1.0, dpitch_norm)) * max_dp))
 
@@ -500,10 +502,10 @@ class RealMapCombatAimEnv:
             self._eye(self.bot_pos),
             self._eye(self.target_pos),
         )
-        reacted = self.buffer.observe(self.target_id, self.target_has_los, DT_S, rng)
+        reacted = self.buffer.update(self.target_has_los, self.target_id, DT_S, rng)
 
         if self.enable_recoil and self.recoil_pitch > 0.0:
-            self.recoil_pitch *= AR_RECOIL_DECAY_PER_MS ** (DT_S * 1000.0)
+            self.recoil_pitch *= AR_RECOIL_RECOVER_Y ** (DT_S * 1000.0)
         self.fire_cooldown_s = max(0.0, self.fire_cooldown_s - DT_S)
         if self.reload_timer_s > 0.0:
             self.reload_timer_s = max(0.0, self.reload_timer_s - DT_S)
@@ -529,15 +531,15 @@ class RealMapCombatAimEnv:
         reward = 0.0
         if fire_allowed:
             self.ammo -= 1
-            self.fire_cooldown_s = AR_FIRE_INTERVAL_S
+            self.fire_cooldown_s = AR_FIRE_COOLDOWN_S
             self.shots += 1
             if self.enable_recoil:
-                self.recoil_pitch += AR_RECOIL_KICK_RAD
-                self.bot_pitch = min(1.45, self.bot_pitch + AR_RECOIL_KICK_RAD * 0.5)
+                self.recoil_pitch += AR_RECOIL_KICK
+                self.bot_pitch = min(1.45, self.bot_pitch + AR_RECOIL_KICK * 0.5)
             if abs(yaw_err) <= yaw_half and abs(pitch_err) <= pitch_half:
                 hit = True
                 self.hits += 1
-                self.target_hp -= AR_DAMAGE_BODY
+                self.target_hp -= AR_DAMAGE
                 reward += 1.0
                 if self.target_hp <= 0.0:
                     kill = True

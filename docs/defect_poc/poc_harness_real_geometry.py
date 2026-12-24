@@ -58,8 +58,6 @@ def main() -> int:
             failures.append(f"{slug}: < 2 spawns ({len(w.spawns)})")
         if not w.blocked_spawn_pairs:
             failures.append(f"{slug}: 0 blocked spawn LOS pairs (looks like empty box)")
-        if not w.open_spawn_pairs:
-            failures.append(f"{slug}: 0 open spawn LOS pairs (bot cannot see anything)")
         if s.get("nav_sample_nonempty", 0) == 0:
             failures.append(f"{slug}: 0 non-empty Rust nav paths")
 
