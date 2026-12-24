@@ -22,10 +22,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-# Exact constant from /home/dev/src/KrunkRust/engine/kr-server/src/simbots.rs:212
-SIM_PLAYER_ID_BASE = 900_000
+# Exact constant from rebel10n/KrunkRust aeda227 (engine/kr-server/src/simbots.rs:98)
+SIM_PLAYER_ID_BASE = 10_000
 
 LABEL_BOT = "bot"
+LABEL_BOT_FLEET = "bot_fleet"
 LABEL_HUMAN_VERIFIED = "human_verified"
 LABEL_HUMAN_UNATTESTED = "human_unattested"
 LABEL_UNVERIFIED = "unverified"
@@ -41,6 +42,8 @@ class ServerStateSnapshot:
 
     sim_agent_ids: Set[int] = field(default_factory=set)
     bot_session_ids: Set[str] = field(default_factory=set)
+    fleet_bot_ids: Set[int] = field(default_factory=set)
+    fleet_bot_sessions: Set[str] = field(default_factory=set)
     room_client_ids: Set[int] = field(default_factory=set)
     bot_flags: Dict[str, Any] = field(default_factory=dict)
     bot_roster: Dict[int, Dict[str, Any]] = field(default_factory=dict)
@@ -51,16 +54,23 @@ class ServerStateSnapshot:
         data = json.loads(path.read_text(encoding="utf-8"))
         sim_ids = {int(x) for x in data.get("sim_agent_ids", [])}
         bot_sids = {str(x) for x in data.get("bot_session_ids", [])}
+        fleet_ids = {int(x) for x in data.get("fleet_bot_ids", [])}
+        fleet_sids = {str(x) for x in data.get("fleet_bot_sessions", [])}
         client_ids = {int(x) for x in data.get("room_client_ids", [])}
         roster: Dict[int, Dict[str, Any]] = {}
         for entry in data.get("bot_roster", []):
             if isinstance(entry, dict) and "player_id" in entry:
                 pid = int(entry["player_id"])
                 roster[pid] = entry
-                sim_ids.add(pid)
+                if entry.get("bot_kind") == "fleet":
+                    fleet_ids.add(pid)
+                else:
+                    sim_ids.add(pid)
         return cls(
             sim_agent_ids=sim_ids,
             bot_session_ids=bot_sids,
+            fleet_bot_ids=fleet_ids,
+            fleet_bot_sessions=fleet_sids,
             room_client_ids=client_ids,
             bot_flags=dict(data.get("bot_flags", {})),
             bot_roster=roster,
@@ -114,6 +124,10 @@ def classify_record(
     synthetic = rec.get("synthetic")
 
     bot_reasons: List[str] = []
+    if pid in server_state.fleet_bot_ids:
+        bot_reasons.append("in_peer_fleet_bot_ids")
+    if session_id and session_id in server_state.fleet_bot_sessions:
+        bot_reasons.append("in_peer_fleet_bot_sessions")
     if pid >= SIM_PLAYER_ID_BASE:
         bot_reasons.append(f"player_id>={SIM_PLAYER_ID_BASE}")
     if pid in server_state.sim_agent_ids:
@@ -124,8 +138,8 @@ def classify_record(
         bot_reasons.append("in_server_bot_session_ids")
     if rec.get("is_bot") is True:
         bot_reasons.append("record_is_bot_true")
-    if source == "simbot":
-        bot_reasons.append("source==simbot")
+    if source in ("simbot", "fleet_bot"):
+        bot_reasons.append(f"source=={source}")
 
     if bot_reasons:
         reason = ",".join(bot_reasons)
