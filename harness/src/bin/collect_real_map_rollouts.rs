@@ -8,9 +8,9 @@ use kr_bots::{
 };
 use kr_server::protocol::DEFAULT_TICK_RATE_HZ;
 use kr_server::sim::{
-    default_weapon_table, proc_inputs_step, reset_player_ammo, resolve_hitscan_at,
-    set_player_loadout, weapon_fire_direction, PlayerInputStep, PlayerSim, SpatialWorld,
-    WeaponDef,
+    blocked_horizontally, default_weapon_table, proc_inputs_step, reset_player_ammo,
+    resolve_hitscan_at, set_player_loadout, weapon_fire_direction, PlayerInputStep, PlayerSim,
+    SpatialWorld, WeaponDef, CLIMB_HEIGHT,
 };
 use kr_server::simbots::{
     air_strafe_inputs, find_nav_path, has_line_of_sight, has_standing_headroom,
@@ -27,8 +27,8 @@ const RESPAWN_DELAY_S: f64 = 3.0;
 const STUDENT_ID: u32 = 900_001;
 const OPPONENT_ID: u32 = 900_002;
 const HOP_HEAD_MARGIN: f64 = 1.0;
-const TEACHER_FIRE_YAW_GATE: f64 = 0.068;
-const TEACHER_FIRE_PITCH_GATE: f64 = 0.095;
+const TEACHER_FIRE_YAW_GATE: f64 = 0.072;
+const TEACHER_FIRE_PITCH_GATE: f64 = 0.098;
 const STUCK_TRIGGER_S: f64 = 0.75;
 
 #[derive(Clone)]
@@ -39,6 +39,8 @@ struct Config {
     opponents: Vec<AgentKind>,
     weights_path: Option<PathBuf>,
     beta: f64,
+    combat_spawn_frac: f64,
+    lead_ticks: f64,
     out_path: PathBuf,
 }
 
@@ -97,6 +99,8 @@ fn parse_args() -> Result<Config, String> {
     ];
     let mut weights_path = None;
     let mut beta = 1.0f64;
+    let mut combat_spawn_frac = 0.0f64;
+    let mut lead_ticks = 0.8f64;
     let mut out_path = PathBuf::from("/var/tmp/krunk-data/aim_training/run7_rust_dagger/rollouts/round0.krdemo");
 
     let args: Vec<String> = env::args().collect();
@@ -143,6 +147,20 @@ fn parse_args() -> Result<Config, String> {
                 beta = args[i].parse().map_err(|e| format!("bad --beta: {e}"))?;
                 beta = beta.clamp(0.0, 1.0);
             }
+            "--combat-spawn-frac" => {
+                i += 1;
+                combat_spawn_frac = args[i]
+                    .parse()
+                    .map_err(|e| format!("bad --combat-spawn-frac: {e}"))?;
+                combat_spawn_frac = combat_spawn_frac.clamp(0.0, 1.0);
+            }
+            "--lead-ticks" => {
+                i += 1;
+                lead_ticks = args[i]
+                    .parse()
+                    .map_err(|e| format!("bad --lead-ticks: {e}"))?;
+                lead_ticks = lead_ticks.clamp(0.0, 4.0);
+            }
             "--out" => {
                 i += 1;
                 out_path = PathBuf::from(&args[i]);
@@ -159,6 +177,8 @@ fn parse_args() -> Result<Config, String> {
         opponents,
         weights_path,
         beta,
+        combat_spawn_frac,
+        lead_ticks,
         out_path,
     })
 }
@@ -177,6 +197,9 @@ struct TeacherNav {
     fire_cooldown_s: f64,
     last_damaged_from: Option<[f64; 3]>,
     last_hp: f64,
+    last_seen_enemy_pos: Option<[f64; 3]>,
+    last_seen_age_s: f64,
+    prev_has_los: bool,
 }
 
 impl TeacherNav {
@@ -195,6 +218,9 @@ impl TeacherNav {
             fire_cooldown_s: 0.0,
             last_damaged_from: None,
             last_hp: 100.0,
+            last_seen_enemy_pos: None,
+            last_seen_age_s: 999.0,
+            prev_has_los: false,
         }
     }
 
@@ -208,9 +234,12 @@ impl TeacherNav {
         self.fire_cooldown_s = 0.0;
         self.last_damaged_from = None;
         self.last_hp = 100.0;
+        self.last_seen_enemy_pos = None;
+        self.last_seen_age_s = 999.0;
+        self.prev_has_los = false;
     }
 
-    fn pick_goal(&mut self, world: &SpatialWorld, self_pos: [f64; 3], enemy_pos: Option<[f64; 3]>, rng: &mut XorRng) {
+    fn pick_goal(&mut self, world: &SpatialWorld, self_pos: [f64; 3], enemy_pos: Option<[f64; 3]>, rng: &mut XorRng, refresh_s: f64) {
         if let Some(ep) = enemy_pos {
             self.goal = ep;
         } else if !world.spawns.is_empty() {
@@ -219,7 +248,7 @@ impl TeacherNav {
         }
         self.path = find_nav_path(world, self_pos, self.goal);
         self.path_idx = 0;
-        self.path_refresh_s = 0.6;
+        self.path_refresh_s = refresh_s;
     }
 
     fn active_waypoint(&mut self, self_pos: [f64; 3]) -> ([f64; 3], f64) {
@@ -242,6 +271,73 @@ impl TeacherNav {
         };
         (wp, next_turn)
     }
+}
+
+/// Pick a real map spawn or walkable offset near `anchor` at combat distance (14-56u),
+/// preferring positions with true line-of-sight so encounters are dense without fake geometry.
+fn select_combat_spawn(
+    world: &SpatialWorld,
+    anchor: &PlayerSim,
+    default_id: u32,
+    default_team: u8,
+    tie: usize,
+    rng: &mut XorRng,
+) -> ([f64; 3], f64) {
+    let a_pos = [anchor.x, anchor.y, anchor.z];
+    let a_eye = anchor.eye_pos();
+
+    // 1. Prefer real map spawn points within 14-60u with clear LOS.
+    let mut best_los: Vec<[f64; 3]> = Vec::new();
+    let mut best_near: Vec<[f64; 3]> = Vec::new();
+    for &sp in &world.spawns {
+        let d = (sp[0] - a_pos[0]).hypot(sp[2] - a_pos[2]);
+        if (14.0..=62.0).contains(&d) {
+            let sp_eye = [sp[0], sp[1] + 9.0, sp[2]];
+            if has_line_of_sight(world, a_eye, sp_eye) {
+                best_los.push(sp);
+            } else {
+                best_near.push(sp);
+            }
+        }
+    }
+    if !best_los.is_empty() {
+        let sp = best_los[(rng.next_u64() as usize) % best_los.len()];
+        let yaw = (-(a_pos[0] - sp[0])).atan2(-(a_pos[2] - sp[2]));
+        return (sp, wrap_pi(yaw + (rng.next_f64() - 0.5) * 0.9));
+    }
+
+    // 2. Otherwise probe walkable offsets around `anchor` along 12 rays, verified with real collision & LOS.
+    let mut probe = anchor.clone();
+    probe.id = default_id;
+    probe.team = default_team;
+    let base_angle = rng.next_f64() * 2.0 * PI;
+    for step in 0..12 {
+        let ang = base_angle + (step as f64) * (2.0 * PI / 12.0);
+        for &dist in &[26.0, 36.0, 18.0, 46.0] {
+            let cand = [a_pos[0] + ang.cos() * dist, a_pos[1], a_pos[2] + ang.sin() * dist];
+            let cand_eye = [cand[0], cand[1] + 9.0, cand[2]];
+            probe.x = cand[0];
+            probe.y = cand[1];
+            probe.z = cand[2];
+            if has_line_of_sight(world, a_eye, cand_eye)
+                && !blocked_horizontally(world, &mut probe, cand[0] + 1.5, cand[2], CLIMB_HEIGHT)
+                && !blocked_horizontally(world, &mut probe, cand[0] - 1.5, cand[2], CLIMB_HEIGHT)
+                && !blocked_horizontally(world, &mut probe, cand[0], cand[2] + 1.5, CLIMB_HEIGHT)
+                && !blocked_horizontally(world, &mut probe, cand[0], cand[2] - 1.5, CLIMB_HEIGHT)
+            {
+                let yaw = (-(a_pos[0] - cand[0])).atan2(-(a_pos[2] - cand[2]));
+                return (cand, wrap_pi(yaw + (rng.next_f64() - 0.5) * 0.9));
+            }
+        }
+    }
+
+    if !best_near.is_empty() {
+        let sp = best_near[(rng.next_u64() as usize) % best_near.len()];
+        let yaw = (-(a_pos[0] - sp[0])).atan2(-(a_pos[2] - sp[2]));
+        return (sp, wrap_pi(yaw));
+    }
+
+    world.select_spawn_point_with_yaw(default_id, default_team, std::slice::from_ref(anchor), false, tie)
 }
 
 fn main() -> Result<(), String> {
@@ -268,12 +364,18 @@ fn main() -> Result<(), String> {
     writer.write_all(&KRDEMO_MAGIC).map_err(|e| e.to_string())?;
 
     let mut total_frames = 0usize;
+    let mut total_vis_frames = 0usize;
     let mut total_shots_teacher = 0usize;
     let mut total_jumps_teacher = 0usize;
     let mut total_crouches_teacher = 0usize;
     let mut total_kills_student = 0usize;
     let mut total_kills_opp = 0usize;
     let mut total_episodes = 0usize;
+    let mut hard_wins = 0usize;
+    let mut hard_draws = 0usize;
+    let mut hard_losses = 0usize;
+    let mut hard_kills_s = 0usize;
+    let mut hard_kills_o = 0usize;
     let mut rng = XorRng::new(0xC011_EC70_0007_u64 ^ (cfg.seeds.first().copied().unwrap_or(1)));
 
     for map_name in &cfg.maps {
@@ -283,13 +385,14 @@ fn main() -> Result<(), String> {
         for &seed in &cfg.seeds {
             for &opp_kind in &cfg.opponents {
                 total_episodes += 1;
+                let is_combat_ep = rng.next_f64() < cfg.combat_spawn_frac;
                 let tie = (seed as usize).wrapping_add(total_episodes);
                 let (s_spawn, s_yaw) = world.select_spawn_point_with_yaw(STUDENT_ID, 1, &[], false, tie);
                 let mut student = PlayerSim::new_with_yaw(STUDENT_ID, "dagger_student".into(), 1, s_spawn, s_yaw);
                 set_player_loadout(&mut student, &weapon_table, None, false, 0, &[Some(1)]);
                 student.class_index = 0;
 
-                let (opp_player, mut opp_driver) = spawn_driver(
+                let (mut opp_player, mut opp_driver) = spawn_driver(
                     opp_kind,
                     OPPONENT_ID,
                     2,
@@ -299,6 +402,13 @@ fn main() -> Result<(), String> {
                     &weapon_table,
                     std::slice::from_ref(&student),
                 );
+                if is_combat_ep {
+                    let (csp, cyaw) = select_combat_spawn(&world, &student, OPPONENT_ID, 2, tie, &mut rng);
+                    opp_player.x = csp[0];
+                    opp_player.y = csp[1];
+                    opp_player.z = csp[2];
+                    opp_player.yaw = cyaw;
+                }
                 let mut players = vec![student, opp_player];
                 let mut nav = TeacherNav::new(s_spawn);
                 let mut humanizer = HumanizerState::new(seed.wrapping_add(total_episodes as u64 * 31));
@@ -310,6 +420,8 @@ fn main() -> Result<(), String> {
                 let mut s_respawn = 0.0f64;
                 let mut o_respawn = 0.0f64;
                 let mut seq = 1u32;
+                let mut ep_kills_s = 0usize;
+                let mut ep_kills_o = 0usize;
 
                 for tick in 0..cfg.ticks {
                     seq = seq.wrapping_add(1);
@@ -319,9 +431,13 @@ fn main() -> Result<(), String> {
                         s_respawn += dt;
                         if s_respawn >= RESPAWN_DELAY_S {
                             let opp_copy = players[1].clone();
-                            let (sp, sy) = world.select_spawn_point_with_yaw(
-                                STUDENT_ID, 1, &[opp_copy], false, tie.wrapping_add(tick),
-                            );
+                            let (sp, sy) = if is_combat_ep && opp_copy.alive {
+                                select_combat_spawn(&world, &opp_copy, STUDENT_ID, 1, tie.wrapping_add(tick), &mut rng)
+                            } else {
+                                world.select_spawn_point_with_yaw(
+                                    STUDENT_ID, 1, &[opp_copy], false, tie.wrapping_add(tick),
+                                )
+                            };
                             let p = &mut players[0];
                             p.x = sp[0]; p.y = sp[1]; p.z = sp[2];
                             p.vel_x = 0.0; p.vel_y = 0.0; p.vel_z = 0.0;
@@ -340,9 +456,13 @@ fn main() -> Result<(), String> {
                         o_respawn += dt;
                         if o_respawn >= RESPAWN_DELAY_S {
                             let s_copy = players[0].clone();
-                            let (sp, sy) = world.select_spawn_point_with_yaw(
-                                OPPONENT_ID, 2, &[s_copy], false, tie.wrapping_add(tick + 7),
-                            );
+                            let (sp, sy) = if is_combat_ep && s_copy.alive {
+                                select_combat_spawn(&world, &s_copy, OPPONENT_ID, 2, tie.wrapping_add(tick + 7), &mut rng)
+                            } else {
+                                world.select_spawn_point_with_yaw(
+                                    OPPONENT_ID, 2, &[s_copy], false, tie.wrapping_add(tick + 7),
+                                )
+                            };
                             let p = &mut players[1];
                             p.x = sp[0]; p.y = sp[1]; p.z = sp[2];
                             p.vel_x = 0.0; p.vel_y = 0.0; p.vel_z = 0.0;
@@ -386,6 +506,7 @@ fn main() -> Result<(), String> {
                                         if players[0].health <= 0 && players[0].alive {
                                             players[0].alive = false;
                                             total_kills_opp += 1;
+                                            ep_kills_o += 1;
                                         }
                                     }
                                 }
@@ -439,16 +560,51 @@ fn main() -> Result<(), String> {
                     let rays_8 = probe_horizontal_rays(&world, self_pos, self_yaw, 40.0);
                     let enemy_alive = players[1].alive;
                     let enemy_pos = [players[1].x, players[1].y, players[1].z];
-                    let enemy_eye = players[1].eye_pos();
+                    let enemy_eye = [
+                        players[1].x,
+                        players[1].y + players[1].adjusted_height() * 0.78,
+                        players[1].z,
+                    ];
                     let self_eye = players[0].eye_pos();
                     let has_los = enemy_alive && has_line_of_sight(&world, self_eye, enemy_eye);
                     let dist = (enemy_pos[0] - self_pos[0]).hypot(enemy_pos[2] - self_pos[2]);
                     let aim_yaw = (-(enemy_pos[0] - self_pos[0])).atan2(-(enemy_pos[2] - self_pos[2]));
                     let aim_pitch = (enemy_eye[1] - self_eye[1]).atan2(dist.max(0.1)).clamp(-0.78, 0.78);
+                    // Predictive velocity lead for teacher tracking (clamped by simbots fire gate on current tick).
+                    let lead_dt = cfg.lead_ticks * dt;
+                    let lead_x = enemy_pos[0] + players[1].vel_x * lead_dt;
+                    let lead_y = enemy_eye[1] + players[1].vel_y * lead_dt;
+                    let lead_z = enemy_pos[2] + players[1].vel_z * lead_dt;
+                    let lead_dist = (lead_x - self_pos[0]).hypot(lead_z - self_pos[2]);
+                    let lead_yaw = (-(lead_x - self_pos[0])).atan2(-(lead_z - self_pos[2]));
+                    let lead_pitch = (lead_y - self_eye[1]).atan2(lead_dist.max(0.1)).clamp(-0.78, 0.78);
                     let enemy_hp_ratio = (f64::from(players[1].health) / f64::from(players[1].max_health.max(1))).clamp(0.0, 1.0);
 
-                    if nav.path_refresh_s <= 0.0 || nav.path.is_empty() || nav.stuck_s > STUCK_TRIGGER_S {
-                        nav.pick_goal(&world, self_pos, if enemy_alive { Some(enemy_pos) } else { None }, &mut rng);
+                    if has_los {
+                        nav.last_seen_enemy_pos = Some(enemy_pos);
+                        nav.last_seen_age_s = 0.0;
+                    } else {
+                        nav.last_seen_age_s = (nav.last_seen_age_s + dt).min(999.0);
+                    }
+                    let just_lost_los = nav.prev_has_los && !has_los;
+                    nav.prev_has_los = has_los;
+
+                    let pursuit_target = if enemy_alive {
+                        if has_los || nav.last_seen_age_s > 2.5 {
+                            Some(enemy_pos)
+                        } else {
+                            nav.last_seen_enemy_pos.or(Some(enemy_pos))
+                        }
+                    } else {
+                        None
+                    };
+                    let refresh_s = if has_los || nav.last_seen_age_s < 2.0 {
+                        0.25
+                    } else {
+                        0.45
+                    };
+                    if just_lost_los || nav.path_refresh_s <= 0.0 || nav.path.is_empty() || nav.stuck_s > STUCK_TRIGGER_S {
+                        nav.pick_goal(&world, self_pos, pursuit_target, &mut rng, refresh_s);
                     }
                     let (active_wp, next_turn_angle) = nav.active_waypoint(self_pos);
                     let gdx = active_wp[0] - self_pos[0];
@@ -465,8 +621,15 @@ fn main() -> Result<(), String> {
                         &mut humanizer.rng,
                     );
                     let perceived = has_los && reacted;
-                    let behavior_code = if perceived {
-                        if self_ammo_ratio <= 0.0 { 0.85 } else { 0.5 }
+                    let behavior_code = if self_ammo_ratio <= 0.0
+                        || self_reload_timer > 0.0
+                        || (self_ammo_ratio <= 0.25 && !has_los)
+                    {
+                        0.85
+                    } else if self_hp_ratio <= 0.35 {
+                        1.0
+                    } else if perceived {
+                        0.5
                     } else {
                         0.0
                     };
@@ -529,34 +692,38 @@ fn main() -> Result<(), String> {
                     let headroom = has_standing_headroom(&world, &players[0], HOP_HEAD_MARGIN);
 
                     if perceived {
-                        let yerr = wrap_pi(aim_yaw - self_yaw);
-                        let perr = aim_pitch - self_pitch;
-                        t_act[5] = ((0.92 * yerr) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
-                        t_act[6] = ((0.92 * perr) / pitch_rate_tick).clamp(-1.0, 1.0) as f32;
+                        let yerr_now = wrap_pi(aim_yaw - self_yaw);
+                        let perr_now = aim_pitch - self_pitch;
+                        let yerr_lead = wrap_pi(lead_yaw - self_yaw);
+                        let perr_lead = lead_pitch - self_pitch;
+                        // Turn sharply with velocity lead so target stays centered inside the fire cone.
+                        t_act[5] = ((0.98 * yerr_lead) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
+                        t_act[6] = ((0.98 * perr_lead) / pitch_rate_tick).clamp(-1.0, 1.0) as f32;
                         let fire_ok = self_reload_timer <= 0.0
                             && self_ammo_ratio > 0.0
-                            && yerr.abs() <= TEACHER_FIRE_YAW_GATE
-                            && perr.abs() <= TEACHER_FIRE_PITCH_GATE;
+                            && yerr_now.abs() <= TEACHER_FIRE_YAW_GATE
+                            && perr_now.abs() <= TEACHER_FIRE_PITCH_GATE;
                         t_act[4] = if fire_ok { 1.0 } else { 0.0 };
                         t_act[7] = if self_ammo_ratio <= 0.0 { 1.0 } else { 0.0 };
 
-                        let mut sdir = nav.strafe_dir;
+                        // Deterministic ADAD strafe tied to obs[47] (strafe_phase) so the NN learns crisp dodging.
+                        let mut sdir = if nav.strafe_phase >= 0.0 { 1.0 } else { -1.0 };
                         if sdir > 0.0 && rays_8[2] < 0.16 {
                             sdir = -1.0;
                         } else if sdir < 0.0 && rays_8[6] < 0.16 {
                             sdir = 1.0;
                         }
-                        t_act[1] = (0.85 * sdir) as f32;
+                        t_act[1] = (0.90 * sdir) as f32;
                         t_act[8] = sdir as f32;
-                        t_act[0] = if dist > 35.0 && clear_ahead {
-                            0.75
+                        t_act[0] = if dist > 30.0 && clear_ahead {
+                            0.85
                         } else if dist < 10.0 {
                             -0.45
                         } else {
                             0.0
                         };
-                        // Hold ground / counter-strafe inside 35u so shots stay crisp; slidehop when closing > 35u.
-                        if dist > 35.0 {
+                        // Hold ground / counter-strafe inside 30u so shots stay crisp; slidehop when closing > 30u.
+                        if dist > 30.0 {
                             if clear_ahead && headroom && self_on_ground && !players[0].did_jump {
                                 t_act[2] = 1.0;
                             }
@@ -569,12 +736,19 @@ fn main() -> Result<(), String> {
                         }
                     } else {
                         let mut steer = goal_yaw_err;
+                        if let (Some(lpos), true) = (nav.last_seen_enemy_pos, nav.last_seen_age_s < 1.2) {
+                            let lp_yaw = (-(lpos[0] - self_pos[0])).atan2(-(lpos[2] - self_pos[2]));
+                            let lp_err = wrap_pi(lp_yaw - self_yaw);
+                            if lp_err.abs() < 1.2 && clear_ahead {
+                                steer = lp_err;
+                            }
+                        }
                         if !clear_ahead || rays_8[1].min(rays_8[7]) < 0.16 {
                             let right_open = rays_8[2] + 0.7 * rays_8[1];
                             let left_open = rays_8[6] + 0.7 * rays_8[7];
                             steer = if right_open >= left_open { 0.9 } else { -0.9 };
                         }
-                        t_act[5] = ((0.75 * steer) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
+                        t_act[5] = ((0.85 * steer) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
                         t_act[6] = ((-0.60 * self_pitch) / pitch_rate_tick).clamp(-1.0, 1.0) as f32;
                         t_act[4] = 0.0;
                         t_act[7] = if self_ammo_ratio <= 0.25 && self_reload_timer <= 0.0 { 1.0 } else { 0.0 };
@@ -611,6 +785,7 @@ fn main() -> Result<(), String> {
                         writer.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
                     }
                     total_frames += 1;
+                    if perceived { total_vis_frames += 1; }
                     if t_act[4] > 0.5 { total_shots_teacher += 1; }
                     if t_act[2] > 0.5 { total_jumps_teacher += 1; }
                     if t_act[3] > 0.5 { total_crouches_teacher += 1; }
@@ -703,6 +878,7 @@ fn main() -> Result<(), String> {
                                     if players[1].health <= 0 && players[1].alive {
                                         players[1].alive = false;
                                         total_kills_student += 1;
+                                        ep_kills_s += 1;
                                     }
                                 }
                             }
@@ -710,21 +886,40 @@ fn main() -> Result<(), String> {
                         }
                     }
                 }
+                if opp_kind == AgentKind::Cs2ProxyHard {
+                    hard_kills_s += ep_kills_s;
+                    hard_kills_o += ep_kills_o;
+                    if ep_kills_s > ep_kills_o {
+                        hard_wins += 1;
+                    } else if ep_kills_s == ep_kills_o {
+                        hard_draws += 1;
+                    } else {
+                        hard_losses += 1;
+                    }
+                }
             }
         }
     }
 
     writer.flush().map_err(|e| e.to_string())?;
+    let vis_pct = if total_frames > 0 { 100.0 * (total_vis_frames as f64) / (total_frames as f64) } else { 0.0 };
     println!(
-        "KRDEMO1_OK out={} episodes={} frames={} teacher_fire={} teacher_jump={} teacher_crouch={} kills_student={} kills_opp={}",
+        "KRDEMO1_OK out={} episodes={} frames={} vis={} ({:.1}%) teacher_fire={} teacher_jump={} teacher_crouch={} kills_student={} kills_opp={} vs_hard={}-{}-{} ({}v{})",
         cfg.out_path.display(),
         total_episodes,
         total_frames,
+        total_vis_frames,
+        vis_pct,
         total_shots_teacher,
         total_jumps_teacher,
         total_crouches_teacher,
         total_kills_student,
         total_kills_opp,
+        hard_wins,
+        hard_draws,
+        hard_losses,
+        hard_kills_s,
+        hard_kills_o,
     );
     Ok(())
 }
