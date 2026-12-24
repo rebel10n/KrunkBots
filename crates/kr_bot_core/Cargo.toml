@@ -1,0 +1,11 @@
+[package]
+name = "kr_bot_core"
+version = "0.1.0"
+edition = "2021"
+description = "Minimal zero-dependency Rust bot policy core exposing a pure C11 ABI for KRBOT1 (48->128->64->14)"
+
+[lib]
+name = "kr_bot_core"
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
