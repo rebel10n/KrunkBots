@@ -356,6 +356,11 @@ class WsClient:
             hashlib.sha1((key + self._GUID).encode("ascii")).digest()
         ).decode("ascii")
         host_hdr = f"{host}:{port}" if port not in (80, 443) else host
+        # A caller that routes through a tunnel or a reverse proxy needs the
+        # Host header to name the vhost, not the loopback address it dialled.
+        # An explicit Host in extra_headers replaces the derived one: a second
+        # Host header would be read as the first one by most servers.
+        host_hdr = self.extra_headers.get("Host", host_hdr)
         headers = [
             f"GET {target} HTTP/1.1",
             f"Host: {host_hdr}",
@@ -367,6 +372,8 @@ class WsClient:
         if self.origin:
             headers.append(f"Origin: {self.origin}")
         for h_name, h_val in self.extra_headers.items():
+            if h_name.lower() == "host":
+                continue  # already emitted above
             if "\r" in h_name or "\n" in h_name or "\r" in h_val or "\n" in h_val:
                 raise ValueError(f"invalid CRLF in WebSocket header {h_name!r}")
             headers.append(f"{h_name}: {h_val}")
