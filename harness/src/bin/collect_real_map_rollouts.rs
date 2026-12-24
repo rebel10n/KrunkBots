@@ -29,7 +29,8 @@ const OPPONENT_ID: u32 = 900_002;
 const HOP_HEAD_MARGIN: f64 = 1.0;
 const TEACHER_FIRE_YAW_GATE: f64 = 0.072;
 const TEACHER_FIRE_PITCH_GATE: f64 = 0.098;
-const STUCK_TRIGGER_S: f64 = 0.75;
+const STUCK_TRIGGER_S: f64 = 0.45;
+const RAY_PROBE_MAX_DIST: f64 = 25.0;
 
 #[derive(Clone)]
 struct Config {
@@ -41,6 +42,8 @@ struct Config {
     beta: f64,
     combat_spawn_frac: f64,
     lead_ticks: f64,
+    fire_yaw_gate: f64,
+    fire_pitch_gate: f64,
     out_path: PathBuf,
 }
 
@@ -100,7 +103,9 @@ fn parse_args() -> Result<Config, String> {
     let mut weights_path = None;
     let mut beta = 1.0f64;
     let mut combat_spawn_frac = 0.0f64;
-    let mut lead_ticks = 0.8f64;
+    let mut lead_ticks = 0.0f64;
+    let mut fire_yaw_gate = TEACHER_FIRE_YAW_GATE;
+    let mut fire_pitch_gate = TEACHER_FIRE_PITCH_GATE;
     let mut out_path = PathBuf::from("/var/tmp/krunk-data/aim_training/run7_rust_dagger/rollouts/round0.krdemo");
 
     let args: Vec<String> = env::args().collect();
@@ -161,6 +166,20 @@ fn parse_args() -> Result<Config, String> {
                     .map_err(|e| format!("bad --lead-ticks: {e}"))?;
                 lead_ticks = lead_ticks.clamp(0.0, 4.0);
             }
+            "--fire-yaw-gate" => {
+                i += 1;
+                fire_yaw_gate = args[i]
+                    .parse()
+                    .map_err(|e| format!("bad --fire-yaw-gate: {e}"))?;
+                fire_yaw_gate = fire_yaw_gate.clamp(0.01, PI);
+            }
+            "--fire-pitch-gate" => {
+                i += 1;
+                fire_pitch_gate = args[i]
+                    .parse()
+                    .map_err(|e| format!("bad --fire-pitch-gate: {e}"))?;
+                fire_pitch_gate = fire_pitch_gate.clamp(0.01, PI);
+            }
             "--out" => {
                 i += 1;
                 out_path = PathBuf::from(&args[i]);
@@ -179,6 +198,8 @@ fn parse_args() -> Result<Config, String> {
         beta,
         combat_spawn_frac,
         lead_ticks,
+        fire_yaw_gate,
+        fire_pitch_gate,
         out_path,
     })
 }
@@ -542,7 +563,7 @@ fn main() -> Result<(), String> {
 
                     nav.fire_cooldown_s = (nav.fire_cooldown_s - dt).max(0.0);
                     nav.path_refresh_s = (nav.path_refresh_s - dt).max(0.0);
-                    nav.strafe_phase = wrap_pi(nav.strafe_phase + dt * 2.4);
+                    nav.strafe_phase = (nav.strafe_phase + dt * 2.8) % (2.0 * PI);
                     nav.strafe_timer_s -= dt;
                     if nav.strafe_timer_s <= 0.0 {
                         nav.strafe_dir = -nav.strafe_dir;
@@ -557,15 +578,23 @@ fn main() -> Result<(), String> {
                     }
                     nav.last_pos = self_pos;
 
-                    let rays_8 = probe_horizontal_rays(&world, self_pos, self_yaw, 40.0);
+                    let self_eye = players[0].eye_pos();
+                    let rays_8 = probe_horizontal_rays(&world, self_eye, self_yaw, RAY_PROBE_MAX_DIST);
                     let enemy_alive = players[1].alive;
                     let enemy_pos = [players[1].x, players[1].y, players[1].z];
+                    let enemy_speed = players[1].vel_x.hypot(players[1].vel_z);
+                    let aim_height_frac = if profile.headshot_bias && players[1].on_ground && enemy_speed < 15.0 {
+                        0.86
+                    } else if profile.headshot_bias {
+                        0.78
+                    } else {
+                        0.65
+                    };
                     let enemy_eye = [
                         players[1].x,
-                        players[1].y + players[1].adjusted_height() * 0.78,
+                        players[1].y + players[1].adjusted_height() * aim_height_frac,
                         players[1].z,
                     ];
-                    let self_eye = players[0].eye_pos();
                     let has_los = enemy_alive && has_line_of_sight(&world, self_eye, enemy_eye);
                     let dist = (enemy_pos[0] - self_pos[0]).hypot(enemy_pos[2] - self_pos[2]);
                     let aim_yaw = (-(enemy_pos[0] - self_pos[0])).atan2(-(enemy_pos[2] - self_pos[2]));
@@ -696,18 +725,18 @@ fn main() -> Result<(), String> {
                         let perr_now = aim_pitch - self_pitch;
                         let yerr_lead = wrap_pi(lead_yaw - self_yaw);
                         let perr_lead = lead_pitch - self_pitch;
-                        // Turn sharply with velocity lead so target stays centered inside the fire cone.
-                        t_act[5] = ((0.98 * yerr_lead) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
-                        t_act[6] = ((0.98 * perr_lead) / pitch_rate_tick).clamp(-1.0, 1.0) as f32;
+                        // Turn sharply to center the target inside simbots' hitscan fire cone.
+                        t_act[5] = ((1.0 * yerr_lead) / yaw_rate_tick).clamp(-1.0, 1.0) as f32;
+                        t_act[6] = ((1.0 * perr_lead) / pitch_rate_tick).clamp(-1.0, 1.0) as f32;
                         let fire_ok = self_reload_timer <= 0.0
                             && self_ammo_ratio > 0.0
-                            && yerr_now.abs() <= TEACHER_FIRE_YAW_GATE
-                            && perr_now.abs() <= TEACHER_FIRE_PITCH_GATE;
+                            && yerr_now.abs() <= cfg.fire_yaw_gate
+                            && perr_now.abs() <= cfg.fire_pitch_gate;
                         t_act[4] = if fire_ok { 1.0 } else { 0.0 };
                         t_act[7] = if self_ammo_ratio <= 0.0 { 1.0 } else { 0.0 };
 
-                        // Deterministic ADAD strafe tied to obs[47] (strafe_phase) so the NN learns crisp dodging.
-                        let mut sdir = if nav.strafe_phase >= 0.0 { 1.0 } else { -1.0 };
+                        // Deterministic ADAD strafe tied to obs[47] = sin(strafe_phase) so the NN learns crisp dodging.
+                        let mut sdir = if nav.strafe_phase.sin() >= 0.0 { 1.0 } else { -1.0 };
                         if sdir > 0.0 && rays_8[2] < 0.16 {
                             sdir = -1.0;
                         } else if sdir < 0.0 && rays_8[6] < 0.16 {

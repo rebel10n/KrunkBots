@@ -10,7 +10,7 @@ krbot_train: krbot_train.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
 kn_sleeper: kn_sleeper.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
 test: all
 	./kn_sleeper --self-test
