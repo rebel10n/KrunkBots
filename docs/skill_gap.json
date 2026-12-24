@@ -1,0 +1,2617 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-24",
+  "source_validation": "/home/dev/src/krunkbots/docs/validation_results.json",
+  "krunkrust_commit": "ea2fae4",
+  "krunkbots_commit": "9261923",
+  "episodes_total": 720,
+  "tick_budget": 1800,
+  "tick_rate_hz": 30,
+  "swap_sides": true,
+  "host_loadavg": "92.53 86.57 73.07 58/7813 569202",
+  "stat_field_contract": {
+    "WilsonInterval": [
+      "rate",
+      "ci95_low",
+      "ci95_high",
+      "successes",
+      "n"
+    ],
+    "MeanInterval": [
+      "mean",
+      "sd",
+      "ci95_low",
+      "ci95_high",
+      "n"
+    ],
+    "PairedTest": [
+      "n_pairs",
+      "mean_diff",
+      "sd_diff",
+      "ci95_low",
+      "ci95_high",
+      "t_stat",
+      "t_p_two_sided",
+      "cohens_dz",
+      "sign_wins_a",
+      "sign_wins_b",
+      "sign_ties",
+      "sign_p_two_sided"
+    ]
+  },
+  "policy_formats": {
+    "KRBOT1": {
+      "params": 15438,
+      "bytes": 61776,
+      "default": true
+    },
+    "KRBOT2": {
+      "params": 18814,
+      "bytes": 75292,
+      "dims": [
+        48,
+        16,
+        38,
+        8,
+        128,
+        64,
+        14
+      ],
+      "mode_rows": 38,
+      "unknown_fallback_row": 0
+    }
+  },
+  "references": {
+    "cs2_proxy_expert": {
+      "win_rate_wilson": {
+        "successes": 188.0,
+        "n": 240,
+        "rate": 0.7833333333333333,
+        "ci95_low": 0.7269687195982353,
+        "ci95_high": 0.8307707257682146
+      },
+      "kd_ratio": {
+        "n": 240,
+        "mean": 2.1788194444444446,
+        "sd": 1.7511692964892578,
+        "ci95_low": 1.9561424346072227,
+        "ci95_high": 2.4014964542816664
+      },
+      "damage_per_round": {
+        "n": 240,
+        "mean": 341.2583333333333,
+        "sd": 191.35091188280794,
+        "ci95_low": 316.92633472354,
+        "ci95_high": 365.59033194312667
+      },
+      "imperfection_rate": {
+        "n": 240,
+        "mean": 0.4710338566682451,
+        "sd": 0.3775673685639112,
+        "ci95_low": 0.4230227518524659,
+        "ci95_high": 0.5190449614840242
+      },
+      "human_likeness_prov": {
+        "n": 240,
+        "mean": 0.07763880105983921,
+        "sd": 0.06836425681366397,
+        "ci95_low": 0.06894566766746535,
+        "ci95_high": 0.08633193445221307
+      }
+    },
+    "cs2_proxy_hard": {
+      "win_rate_wilson": {
+        "successes": 81.0,
+        "n": 240,
+        "rate": 0.3375,
+        "ci95_low": 0.2806543582332688,
+        "ci95_high": 0.3994656657477379
+      },
+      "kd_ratio": {
+        "n": 240,
+        "mean": 0.8159722222222204,
+        "sd": 1.151280078770474,
+        "ci95_low": 0.6695765505189031,
+        "ci95_high": 0.9623678939255378
+      },
+      "damage_per_round": {
+        "n": 240,
+        "mean": 178.5125,
+        "sd": 135.01489089577623,
+        "ci95_low": 161.34413583986773,
+        "ci95_high": 195.68086416013224
+      },
+      "imperfection_rate": {
+        "n": 240,
+        "mean": 0.47670795912388086,
+        "sd": 0.4186347904541114,
+        "ci95_low": 0.4234747602897981,
+        "ci95_high": 0.5299411579579636
+      },
+      "human_likeness_prov": {
+        "n": 240,
+        "mean": 0.08229277650415047,
+        "sd": 0.07341707522007314,
+        "ci95_low": 0.07295713156463758,
+        "ci95_high": 0.09162842144366336
+      }
+    },
+    "scripted_proxy_reference": {
+      "reference_id": "provisional_v0",
+      "provisional": true,
+      "ref_imperfection_rate_file_value": 0.22,
+      "note": "data/reference_provisional.json stores ref_imperfection_rate=0.22 (provisional scripted proxy, 0 real human rows). Every HumanLikeness value carries PROV tag."
+    }
+  },
+  "unmeasured_dimensions": [
+    {
+      "dimension": "aim_accuracy",
+      "status": "not_measured_in_1v1_harness",
+      "missing_field": "shots_fired and shots_hit counters in harness/src/metrics.rs::EpisodeTracker",
+      "required": false
+    },
+    {
+      "dimension": "time_to_first_contact_s",
+      "status": "not_measured_in_1v1_harness",
+      "missing_field": "first_damage_or_los_tick in harness/src/main.rs::run_h2h_episode",
+      "required": false
+    },
+    {
+      "dimension": "trade_rate",
+      "status": "not_applicable_1v1",
+      "missing_field": "multi-player team harness (NvN) and 3 s revenge-kill window",
+      "required": false
+    },
+    {
+      "dimension": "damage_per_engagement",
+      "status": "not_measured_in_1v1_harness",
+      "missing_field": "engagement segmentation by damage gap in harness/src/metrics.rs",
+      "required": false
+    },
+    {
+      "dimension": "objective_contribution",
+      "status": "blocked_missing_sim_entities",
+      "missing_field": "ModeFlag, ModeSpawnable, ModeDomZone, ModeBomb in engine/kr-server/src/sim.rs",
+      "required": false
+    }
+  ],
+  "paired_gaps_vs_cs2_proxy_expert": {
+    "native_autobhop": {
+      "kd_ratio": {
+        "bot_mean": 0.6163,
+        "ref_mean": 1.0399,
+        "rel_gap_pct": -40.73,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.4236,
+          "sd_diff": 0.79,
+          "ci95_low": -0.653,
+          "ci95_high": -0.1942,
+          "t_stat": -3.7151,
+          "t_p_two_sided": 0.0005388566509221107,
+          "cohens_dz": -0.5362,
+          "sign_wins_a": 8,
+          "sign_wins_b": 25,
+          "sign_ties": 15,
+          "sign_p_two_sided": 0.004551384132355452
+        }
+      },
+      "damage_per_round": {
+        "bot_mean": 237.9792,
+        "ref_mean": 288.7083,
+        "rel_gap_pct": -17.57,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -50.7292,
+          "sd_diff": 85.5597,
+          "ci95_low": -75.5728,
+          "ci95_high": -25.8855,
+          "t_stat": -4.1078,
+          "t_p_two_sided": 0.00015842653942072548,
+          "cohens_dz": -0.5929,
+          "sign_wins_a": 8,
+          "sign_wins_b": 32,
+          "sign_ties": 8,
+          "sign_p_two_sided": 0.0001821658297558315
+        }
+      },
+      "time_to_first_death_s": {
+        "bot_mean": 19.3681,
+        "ref_mean": 26.6896,
+        "rel_gap_pct": -27.43,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -7.3215,
+          "sd_diff": 19.8952,
+          "ci95_low": -13.0984,
+          "ci95_high": -1.5446,
+          "t_stat": -2.5496,
+          "t_p_two_sided": 0.014106003350175016,
+          "cohens_dz": -0.368,
+          "sign_wins_a": 15,
+          "sign_wins_b": 26,
+          "sign_ties": 7,
+          "sign_p_two_sided": 0.11727520595741225
+        }
+      },
+      "mean_life_s": {
+        "bot_mean": 20.8288,
+        "ref_mean": 26.6028,
+        "rel_gap_pct": -21.7,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -5.774,
+          "sd_diff": 13.2793,
+          "ci95_low": -9.6299,
+          "ci95_high": -1.9182,
+          "t_stat": -3.0125,
+          "t_p_two_sided": 0.004163611205331655,
+          "cohens_dz": -0.4348,
+          "sign_wins_a": 6,
+          "sign_wins_b": 28,
+          "sign_ties": 14,
+          "sign_p_two_sided": 0.00019512558355927467
+        }
+      },
+      "survivability_ratio": {
+        "bot_mean": 0.8614,
+        "ref_mean": 0.9072,
+        "rel_gap_pct": -5.05,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0458,
+          "sd_diff": 0.0817,
+          "ci95_low": -0.0695,
+          "ci95_high": -0.022,
+          "t_stat": -3.8801,
+          "t_p_two_sided": 0.0003242306271306951,
+          "cohens_dz": -0.56,
+          "sign_wins_a": 6,
+          "sign_wins_b": 28,
+          "sign_ties": 14,
+          "sign_p_two_sided": 0.00019512558355927467
+        }
+      },
+      "top_speed_ups": {
+        "bot_mean": 112.9222,
+        "ref_mean": 51.2962,
+        "rel_gap_pct": 120.14,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 61.626,
+          "sd_diff": 26.7569,
+          "ci95_low": 53.8567,
+          "ci95_high": 69.3953,
+          "t_stat": 15.9569,
+          "t_p_two_sided": 1.3354497152633711e-20,
+          "cohens_dz": 2.3032,
+          "sign_wins_a": 46,
+          "sign_wins_b": 2,
+          "sign_ties": 0,
+          "sign_p_two_sided": 8.363087999896379e-12
+        }
+      },
+      "landing_accuracy": {
+        "bot_mean": 0.8776,
+        "ref_mean": 0.5764,
+        "rel_gap_pct": 52.25,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.3012,
+          "sd_diff": 0.3655,
+          "ci95_low": 0.1951,
+          "ci95_high": 0.4073,
+          "t_stat": 5.7091,
+          "t_p_two_sided": 7.398984052369077e-07,
+          "cohens_dz": 0.824,
+          "sign_wins_a": 39,
+          "sign_wins_b": 7,
+          "sign_ties": 2,
+          "sign_p_two_sided": 1.831543272601266e-06
+        }
+      },
+      "speed_retention_ratio": {
+        "bot_mean": 1.1024,
+        "ref_mean": 0.8685,
+        "rel_gap_pct": 26.93,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.2339,
+          "sd_diff": 0.373,
+          "ci95_low": 0.1256,
+          "ci95_high": 0.3422,
+          "t_stat": 4.3446,
+          "t_p_two_sided": 7.403334742018924e-05,
+          "cohens_dz": 0.6271,
+          "sign_wins_a": 43,
+          "sign_wins_b": 4,
+          "sign_ties": 1,
+          "sign_p_two_sided": 2.781192165457469e-09
+        }
+      },
+      "strafe_alignment_rate": {
+        "bot_mean": 0.7431,
+        "ref_mean": 0.235,
+        "rel_gap_pct": 216.26,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.5081,
+          "sd_diff": 0.3379,
+          "ci95_low": 0.41,
+          "ci95_high": 0.6062,
+          "t_stat": 10.4185,
+          "t_p_two_sided": 8.387261138429268e-14,
+          "cohens_dz": 1.5038,
+          "sign_wins_a": 43,
+          "sign_wins_b": 1,
+          "sign_ties": 4,
+          "sign_p_two_sided": 5.115907697472721e-12
+        }
+      },
+      "jump_interval_error_ms": {
+        "bot_mean": 33.364,
+        "ref_mean": 375.1866,
+        "rel_gap_pct": -91.11,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -341.8226,
+          "sd_diff": 329.1953,
+          "ci95_low": -437.4098,
+          "ci95_high": -246.2354,
+          "t_stat": -7.194,
+          "t_p_two_sided": 4.154668995922481e-09,
+          "cohens_dz": -1.0384,
+          "sign_wins_a": 0,
+          "sign_wins_b": 37,
+          "sign_ties": 11,
+          "sign_p_two_sided": 1.4551915228366852e-11
+        }
+      },
+      "imperfection_rate": {
+        "bot_mean": 0.0003,
+        "ref_mean": 0.4194,
+        "rel_gap_pct": -99.93,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.4191,
+          "sd_diff": 0.372,
+          "ci95_low": -0.5271,
+          "ci95_high": -0.3111,
+          "t_stat": -7.8053,
+          "t_p_two_sided": 4.980782069702807e-10,
+          "cohens_dz": -1.1266,
+          "sign_wins_a": 0,
+          "sign_wins_b": 37,
+          "sign_ties": 11,
+          "sign_p_two_sided": 1.4551915228366852e-11
+        }
+      },
+      "human_likeness_score": {
+        "bot_mean": 0.0699,
+        "ref_mean": 0.0795,
+        "rel_gap_pct": -12.08,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0096,
+          "sd_diff": 0.0594,
+          "ci95_low": -0.0268,
+          "ci95_high": 0.0076,
+          "t_stat": -1.12,
+          "t_p_two_sided": 0.26840573712792204,
+          "cohens_dz": -0.1617,
+          "sign_wins_a": 24,
+          "sign_wins_b": 24,
+          "sign_ties": 0,
+          "sign_p_two_sided": 1.0
+        }
+      }
+    },
+    "greedy_walk_baseline": {
+      "kd_ratio": {
+        "bot_mean": 0.8028,
+        "ref_mean": 1.2604,
+        "rel_gap_pct": -36.31,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.4576,
+          "sd_diff": 0.8386,
+          "ci95_low": -0.7011,
+          "ci95_high": -0.2141,
+          "t_stat": -3.7809,
+          "t_p_two_sided": 0.00044056967203212903,
+          "cohens_dz": -0.5457,
+          "sign_wins_a": 4,
+          "sign_wins_b": 22,
+          "sign_ties": 22,
+          "sign_p_two_sided": 0.0005335211753845215
+        }
+      },
+      "damage_per_round": {
+        "bot_mean": 265.375,
+        "ref_mean": 342.125,
+        "rel_gap_pct": -22.43,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -76.75,
+          "sd_diff": 104.3024,
+          "ci95_low": -107.0359,
+          "ci95_high": -46.4641,
+          "t_stat": -5.0981,
+          "t_p_two_sided": 6.03372477708461e-06,
+          "cohens_dz": -0.7358,
+          "sign_wins_a": 11,
+          "sign_wins_b": 34,
+          "sign_ties": 3,
+          "sign_p_two_sided": 0.0008240823595997426
+        }
+      },
+      "time_to_first_death_s": {
+        "bot_mean": 15.859,
+        "ref_mean": 18.9861,
+        "rel_gap_pct": -16.47,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -3.1271,
+          "sd_diff": 14.7723,
+          "ci95_low": -7.4164,
+          "ci95_high": 1.1623,
+          "t_stat": -1.4666,
+          "t_p_two_sided": 0.14914316692400797,
+          "cohens_dz": -0.2117,
+          "sign_wins_a": 21,
+          "sign_wins_b": 25,
+          "sign_ties": 2,
+          "sign_p_two_sided": 0.6587380770236564
+        }
+      },
+      "mean_life_s": {
+        "bot_mean": 16.1464,
+        "ref_mean": 19.8014,
+        "rel_gap_pct": -18.46,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -3.655,
+          "sd_diff": 7.7017,
+          "ci95_low": -5.8913,
+          "ci95_high": -1.4187,
+          "t_stat": -3.288,
+          "t_p_two_sided": 0.0019152453816280073,
+          "cohens_dz": -0.4746,
+          "sign_wins_a": 6,
+          "sign_wins_b": 26,
+          "sign_ties": 16,
+          "sign_p_two_sided": 0.0005350527353584766
+        }
+      },
+      "survivability_ratio": {
+        "bot_mean": 0.8607,
+        "ref_mean": 0.8915,
+        "rel_gap_pct": -3.45,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0307,
+          "sd_diff": 0.054,
+          "ci95_low": -0.0464,
+          "ci95_high": -0.015,
+          "t_stat": -3.9391,
+          "t_p_two_sided": 0.0002697413772728476,
+          "cohens_dz": -0.5686,
+          "sign_wins_a": 6,
+          "sign_wins_b": 26,
+          "sign_ties": 16,
+          "sign_p_two_sided": 0.0005350527353584766
+        }
+      },
+      "top_speed_ups": {
+        "bot_mean": 52.1528,
+        "ref_mean": 51.8624,
+        "rel_gap_pct": 0.56,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.2904,
+          "sd_diff": 8.7516,
+          "ci95_low": -2.2508,
+          "ci95_high": 2.8316,
+          "t_stat": 0.2299,
+          "t_p_two_sided": 0.8191694994578591,
+          "cohens_dz": 0.0332,
+          "sign_wins_a": 24,
+          "sign_wins_b": 24,
+          "sign_ties": 0,
+          "sign_p_two_sided": 1.0
+        }
+      },
+      "landing_accuracy": {
+        "bot_mean": 0.5937,
+        "ref_mean": 0.6513,
+        "rel_gap_pct": -8.84,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0575,
+          "sd_diff": 0.353,
+          "ci95_low": -0.16,
+          "ci95_high": 0.045,
+          "t_stat": -1.1294,
+          "t_p_two_sided": 0.26446573159039455,
+          "cohens_dz": -0.163,
+          "sign_wins_a": 15,
+          "sign_wins_b": 30,
+          "sign_ties": 3,
+          "sign_p_two_sided": 0.035697803555194696
+        }
+      },
+      "speed_retention_ratio": {
+        "bot_mean": 0.9156,
+        "ref_mean": 0.9145,
+        "rel_gap_pct": 0.12,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.0011,
+          "sd_diff": 0.26,
+          "ci95_low": -0.0744,
+          "ci95_high": 0.0766,
+          "t_stat": 0.0282,
+          "t_p_two_sided": 0.9776190892341077,
+          "cohens_dz": 0.0041,
+          "sign_wins_a": 15,
+          "sign_wins_b": 33,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.013283281562245008
+        }
+      },
+      "strafe_alignment_rate": {
+        "bot_mean": 0.0,
+        "ref_mean": 0.257,
+        "rel_gap_pct": -100.0,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.257,
+          "sd_diff": 0.3106,
+          "ci95_low": -0.3472,
+          "ci95_high": -0.1668,
+          "t_stat": -5.7315,
+          "t_p_two_sided": 6.845254894578481e-07,
+          "cohens_dz": -0.8273,
+          "sign_wins_a": 0,
+          "sign_wins_b": 27,
+          "sign_ties": 21,
+          "sign_p_two_sided": 1.4901161193847656e-08
+        }
+      },
+      "jump_interval_error_ms": {
+        "bot_mean": 393.0882,
+        "ref_mean": 417.176,
+        "rel_gap_pct": -5.77,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -24.0877,
+          "sd_diff": 459.5663,
+          "ci95_low": -157.5302,
+          "ci95_high": 109.3548,
+          "t_stat": -0.3631,
+          "t_p_two_sided": 0.7181321222248827,
+          "cohens_dz": -0.0524,
+          "sign_wins_a": 20,
+          "sign_wins_b": 21,
+          "sign_ties": 7,
+          "sign_p_two_sided": 1.0
+        }
+      },
+      "imperfection_rate": {
+        "bot_mean": 0.5008,
+        "ref_mean": 0.473,
+        "rel_gap_pct": 5.88,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.0278,
+          "sd_diff": 0.4182,
+          "ci95_low": -0.0936,
+          "ci95_high": 0.1492,
+          "t_stat": 0.4609,
+          "t_p_two_sided": 0.6470299639747041,
+          "cohens_dz": 0.0665,
+          "sign_wins_a": 21,
+          "sign_wins_b": 17,
+          "sign_ties": 10,
+          "sign_p_two_sided": 0.6271025701571489
+        }
+      },
+      "human_likeness_score": {
+        "bot_mean": 0.0716,
+        "ref_mean": 0.0729,
+        "rel_gap_pct": -1.74,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0013,
+          "sd_diff": 0.0642,
+          "ci95_low": -0.0199,
+          "ci95_high": 0.0174,
+          "t_stat": -0.137,
+          "t_p_two_sided": 0.8915791052723236,
+          "cohens_dz": -0.0198,
+          "sign_wins_a": 21,
+          "sign_wins_b": 27,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.4708790136217118
+        }
+      }
+    },
+    "cs2_proxy_hard": {
+      "kd_ratio": {
+        "bot_mean": 0.2063,
+        "ref_mean": 3.7708,
+        "rel_gap_pct": -94.53,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -3.5646,
+          "sd_diff": 1.7631,
+          "ci95_low": -4.0765,
+          "ci95_high": -3.0526,
+          "t_stat": -14.0073,
+          "t_p_two_sided": 2.1482541423414894e-18,
+          "cohens_dz": -2.0218,
+          "sign_wins_a": 0,
+          "sign_wins_b": 44,
+          "sign_ties": 4,
+          "sign_p_two_sided": 1.1368683772161603e-13
+        }
+      },
+      "damage_per_round": {
+        "bot_mean": 121.6458,
+        "ref_mean": 452.8333,
+        "rel_gap_pct": -73.14,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -331.1875,
+          "sd_diff": 161.2641,
+          "ci95_low": -378.0131,
+          "ci95_high": -284.3619,
+          "t_stat": -14.2284,
+          "t_p_two_sided": 1.1807155529969359e-18,
+          "cohens_dz": -2.0537,
+          "sign_wins_a": 0,
+          "sign_wins_b": 44,
+          "sign_ties": 4,
+          "sign_p_two_sided": 1.1368683772161603e-13
+        }
+      },
+      "time_to_first_death_s": {
+        "bot_mean": 13.9951,
+        "ref_mean": 39.1396,
+        "rel_gap_pct": -64.24,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -25.1444,
+          "sd_diff": 15.6274,
+          "ci95_low": -29.6821,
+          "ci95_high": -20.6068,
+          "t_stat": -11.1474,
+          "t_p_two_sided": 8.570696469020143e-15,
+          "cohens_dz": -1.609,
+          "sign_wins_a": 1,
+          "sign_wins_b": 43,
+          "sign_ties": 4,
+          "sign_p_two_sided": 5.115907697472721e-12
+        }
+      },
+      "mean_life_s": {
+        "bot_mean": 14.1725,
+        "ref_mean": 34.4167,
+        "rel_gap_pct": -58.82,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -20.2442,
+          "sd_diff": 11.3734,
+          "ci95_low": -23.5466,
+          "ci95_high": -16.9417,
+          "t_stat": -12.3319,
+          "t_p_two_sided": 2.4359518582587976e-16,
+          "cohens_dz": -1.78,
+          "sign_wins_a": 0,
+          "sign_wins_b": 44,
+          "sign_ties": 4,
+          "sign_p_two_sided": 1.1368683772161603e-13
+        }
+      },
+      "survivability_ratio": {
+        "bot_mean": 0.8068,
+        "ref_mean": 0.9576,
+        "rel_gap_pct": -15.75,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.1508,
+          "sd_diff": 0.0742,
+          "ci95_low": -0.1723,
+          "ci95_high": -0.1293,
+          "t_stat": -14.0861,
+          "t_p_two_sided": 1.7342536789681414e-18,
+          "cohens_dz": -2.0332,
+          "sign_wins_a": 0,
+          "sign_wins_b": 44,
+          "sign_ties": 4,
+          "sign_p_two_sided": 1.1368683772161603e-13
+        }
+      },
+      "top_speed_ups": {
+        "bot_mean": 48.4889,
+        "ref_mean": 51.8661,
+        "rel_gap_pct": -6.51,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -3.3772,
+          "sd_diff": 10.0992,
+          "ci95_low": -6.3097,
+          "ci95_high": -0.4447,
+          "t_stat": -2.3168,
+          "t_p_two_sided": 0.024921258435345536,
+          "cohens_dz": -0.3344,
+          "sign_wins_a": 17,
+          "sign_wins_b": 31,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.05946337525377032
+        }
+      },
+      "landing_accuracy": {
+        "bot_mean": 0.5177,
+        "ref_mean": 0.5811,
+        "rel_gap_pct": -10.92,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0635,
+          "sd_diff": 0.4393,
+          "ci95_low": -0.191,
+          "ci95_high": 0.0641,
+          "t_stat": -1.0011,
+          "t_p_two_sided": 0.321923457939287,
+          "cohens_dz": -0.1445,
+          "sign_wins_a": 19,
+          "sign_wins_b": 24,
+          "sign_ties": 5,
+          "sign_p_two_sided": 0.542384011856484
+        }
+      },
+      "speed_retention_ratio": {
+        "bot_mean": 0.8053,
+        "ref_mean": 0.8741,
+        "rel_gap_pct": -7.87,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0688,
+          "sd_diff": 0.3116,
+          "ci95_low": -0.1593,
+          "ci95_high": 0.0217,
+          "t_stat": -1.5288,
+          "t_p_two_sided": 0.13302095168712702,
+          "cohens_dz": -0.2207,
+          "sign_wins_a": 21,
+          "sign_wins_b": 26,
+          "sign_ties": 1,
+          "sign_p_two_sided": 0.5600646295802107
+        }
+      },
+      "strafe_alignment_rate": {
+        "bot_mean": 0.1897,
+        "ref_mean": 0.293,
+        "rel_gap_pct": -35.26,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.1033,
+          "sd_diff": 0.4168,
+          "ci95_low": -0.2243,
+          "ci95_high": 0.0177,
+          "t_stat": -1.7174,
+          "t_p_two_sided": 0.09248792974994526,
+          "cohens_dz": -0.2479,
+          "sign_wins_a": 10,
+          "sign_wins_b": 22,
+          "sign_ties": 16,
+          "sign_p_two_sided": 0.050102459732443094
+        }
+      },
+      "jump_interval_error_ms": {
+        "bot_mean": 340.7924,
+        "ref_mean": 342.8074,
+        "rel_gap_pct": -0.59,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -2.015,
+          "sd_diff": 387.1426,
+          "ci95_low": -114.4281,
+          "ci95_high": 110.3981,
+          "t_stat": -0.0361,
+          "t_p_two_sided": 0.9713869078119243,
+          "cohens_dz": -0.0052,
+          "sign_wins_a": 18,
+          "sign_wins_b": 26,
+          "sign_ties": 4,
+          "sign_p_two_sided": 0.2912152365458951
+        }
+      },
+      "imperfection_rate": {
+        "bot_mean": 0.4841,
+        "ref_mean": 0.4321,
+        "rel_gap_pct": 12.04,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.052,
+          "sd_diff": 0.4441,
+          "ci95_low": -0.0769,
+          "ci95_high": 0.181,
+          "t_stat": 0.8116,
+          "t_p_two_sided": 0.42112857860912134,
+          "cohens_dz": 0.1171,
+          "sign_wins_a": 20,
+          "sign_wins_b": 20,
+          "sign_ties": 8,
+          "sign_p_two_sided": 1.0
+        }
+      },
+      "human_likeness_score": {
+        "bot_mean": 0.0789,
+        "ref_mean": 0.0815,
+        "rel_gap_pct": -3.18,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0026,
+          "sd_diff": 0.067,
+          "ci95_low": -0.0221,
+          "ci95_high": 0.0169,
+          "t_stat": -0.2679,
+          "t_p_two_sided": 0.789955742860251,
+          "cohens_dz": -0.0387,
+          "sign_wins_a": 27,
+          "sign_wins_b": 21,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.4708790136217118
+        }
+      }
+    },
+    "simbots_pro_nn": {
+      "kd_ratio": {
+        "bot_mean": 0.3368,
+        "ref_mean": 2.1458,
+        "rel_gap_pct": -84.3,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -1.809,
+          "sd_diff": 1.8416,
+          "ci95_low": -2.3438,
+          "ci95_high": -1.2743,
+          "t_stat": -6.8056,
+          "t_p_two_sided": 1.6120832096718972e-08,
+          "cohens_dz": -0.9823,
+          "sign_wins_a": 2,
+          "sign_wins_b": 30,
+          "sign_ties": 16,
+          "sign_p_two_sided": 2.4633482098579407e-07
+        }
+      },
+      "damage_per_round": {
+        "bot_mean": 95.6875,
+        "ref_mean": 279.5625,
+        "rel_gap_pct": -65.77,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -183.875,
+          "sd_diff": 175.171,
+          "ci95_low": -234.7387,
+          "ci95_high": -133.0113,
+          "t_stat": -7.2725,
+          "t_p_two_sided": 3.1606079588516946e-09,
+          "cohens_dz": -1.0497,
+          "sign_wins_a": 3,
+          "sign_wins_b": 33,
+          "sign_ties": 12,
+          "sign_p_two_sided": 2.2721360437572002e-07
+        }
+      },
+      "time_to_first_death_s": {
+        "bot_mean": 25.7535,
+        "ref_mean": 42.3764,
+        "rel_gap_pct": -39.23,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -16.6229,
+          "sd_diff": 21.2181,
+          "ci95_low": -22.7839,
+          "ci95_high": -10.4619,
+          "t_stat": -5.4278,
+          "t_p_two_sided": 1.95443069320164e-06,
+          "cohens_dz": -0.7834,
+          "sign_wins_a": 7,
+          "sign_wins_b": 30,
+          "sign_ties": 11,
+          "sign_p_two_sided": 0.00019107642583549023
+        }
+      },
+      "mean_life_s": {
+        "bot_mean": 25.5023,
+        "ref_mean": 39.4266,
+        "rel_gap_pct": -35.32,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -13.9243,
+          "sd_diff": 18.4859,
+          "ci95_low": -19.2919,
+          "ci95_high": -8.5566,
+          "t_stat": -5.2186,
+          "t_p_two_sided": 4.0023771432599305e-06,
+          "cohens_dz": -0.7532,
+          "sign_wins_a": 2,
+          "sign_wins_b": 30,
+          "sign_ties": 16,
+          "sign_p_two_sided": 2.4633482098579407e-07
+        }
+      },
+      "survivability_ratio": {
+        "bot_mean": 0.885,
+        "ref_mean": 0.9621,
+        "rel_gap_pct": -8.01,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0771,
+          "sd_diff": 0.0828,
+          "ci95_low": -0.1011,
+          "ci95_high": -0.053,
+          "t_stat": -6.4496,
+          "t_p_two_sided": 5.599679083252653e-08,
+          "cohens_dz": -0.9309,
+          "sign_wins_a": 2,
+          "sign_wins_b": 30,
+          "sign_ties": 16,
+          "sign_p_two_sided": 2.4633482098579407e-07
+        }
+      },
+      "top_speed_ups": {
+        "bot_mean": 64.351,
+        "ref_mean": 51.6212,
+        "rel_gap_pct": 24.66,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 12.7298,
+          "sd_diff": 11.9833,
+          "ci95_low": 9.2503,
+          "ci95_high": 16.2093,
+          "t_stat": 7.3598,
+          "t_p_two_sided": 2.332229398107724e-09,
+          "cohens_dz": 1.0623,
+          "sign_wins_a": 44,
+          "sign_wins_b": 4,
+          "sign_ties": 0,
+          "sign_p_two_sided": 1.5138326148189662e-09
+        }
+      },
+      "landing_accuracy": {
+        "bot_mean": 0.9228,
+        "ref_mean": 0.6092,
+        "rel_gap_pct": 51.48,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.3136,
+          "sd_diff": 0.3186,
+          "ci95_low": 0.2211,
+          "ci95_high": 0.4061,
+          "t_stat": 6.8206,
+          "t_p_two_sided": 1.529985137980886e-08,
+          "cohens_dz": 0.9845,
+          "sign_wins_a": 39,
+          "sign_wins_b": 9,
+          "sign_ties": 0,
+          "sign_p_two_sided": 1.5221826110689562e-05
+        }
+      },
+      "speed_retention_ratio": {
+        "bot_mean": 1.1721,
+        "ref_mean": 0.8936,
+        "rel_gap_pct": 31.16,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.2784,
+          "sd_diff": 0.2849,
+          "ci95_low": 0.1957,
+          "ci95_high": 0.3612,
+          "t_stat": 6.772,
+          "t_p_two_sided": 1.81322185824004e-08,
+          "cohens_dz": 0.9775,
+          "sign_wins_a": 46,
+          "sign_wins_b": 2,
+          "sign_ties": 0,
+          "sign_p_two_sided": 8.363087999896379e-12
+        }
+      },
+      "strafe_alignment_rate": {
+        "bot_mean": 1.0,
+        "ref_mean": 0.2968,
+        "rel_gap_pct": 236.89,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.7032,
+          "sd_diff": 0.3108,
+          "ci95_low": 0.6129,
+          "ci95_high": 0.7934,
+          "t_stat": 15.6765,
+          "t_p_two_sided": 2.7005113264486412e-20,
+          "cohens_dz": 2.2627,
+          "sign_wins_a": 45,
+          "sign_wins_b": 0,
+          "sign_ties": 3,
+          "sign_p_two_sided": 5.684341886080802e-14
+        }
+      },
+      "jump_interval_error_ms": {
+        "bot_mean": 176.0478,
+        "ref_mean": 455.2874,
+        "rel_gap_pct": -61.33,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -279.2396,
+          "sd_diff": 393.1899,
+          "ci95_low": -393.4086,
+          "ci95_high": -165.0706,
+          "t_stat": -4.9203,
+          "t_p_two_sided": 1.1006724988759842e-05,
+          "cohens_dz": -0.7102,
+          "sign_wins_a": 16,
+          "sign_wins_b": 32,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.0293049467205293
+        }
+      },
+      "imperfection_rate": {
+        "bot_mean": 0.3703,
+        "ref_mean": 0.5213,
+        "rel_gap_pct": -28.98,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.1511,
+          "sd_diff": 0.4408,
+          "ci95_low": -0.2791,
+          "ci95_high": -0.0231,
+          "t_stat": -2.3745,
+          "t_p_two_sided": 0.021707283173385328,
+          "cohens_dz": -0.3427,
+          "sign_wins_a": 18,
+          "sign_wins_b": 30,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.11140289106101875
+        }
+      },
+      "human_likeness_score": {
+        "bot_mean": 0.2197,
+        "ref_mean": 0.0747,
+        "rel_gap_pct": 194.1,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.145,
+          "sd_diff": 0.1128,
+          "ci95_low": 0.1123,
+          "ci95_high": 0.1778,
+          "t_stat": 8.9085,
+          "t_p_two_sided": 1.1638441504836202e-11,
+          "cohens_dz": 1.2858,
+          "sign_wins_a": 43,
+          "sign_wins_b": 5,
+          "sign_ties": 0,
+          "sign_p_two_sided": 1.3680484300948592e-08
+        }
+      }
+    },
+    "simbots_casual_nn": {
+      "kd_ratio": {
+        "bot_mean": 0.2406,
+        "ref_mean": 2.6771,
+        "rel_gap_pct": -91.01,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -2.4365,
+          "sd_diff": 2.0402,
+          "ci95_low": -3.0289,
+          "ci95_high": -1.8441,
+          "t_stat": -8.274,
+          "t_p_two_sided": 9.96393742948245e-11,
+          "cohens_dz": -1.1942,
+          "sign_wins_a": 1,
+          "sign_wins_b": 35,
+          "sign_ties": 12,
+          "sign_p_two_sided": 1.076841726899147e-09
+        }
+      },
+      "damage_per_round": {
+        "bot_mean": 91.5,
+        "ref_mean": 343.0625,
+        "rel_gap_pct": -73.33,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -251.5625,
+          "sd_diff": 193.448,
+          "ci95_low": -307.7332,
+          "ci95_high": -195.3918,
+          "t_stat": -9.0095,
+          "t_p_two_sided": 8.297839584471123e-12,
+          "cohens_dz": -1.3004,
+          "sign_wins_a": 1,
+          "sign_wins_b": 37,
+          "sign_ties": 10,
+          "sign_p_two_sided": 2.837623469531536e-10
+        }
+      },
+      "time_to_first_death_s": {
+        "bot_mean": 22.975,
+        "ref_mean": 48.9396,
+        "rel_gap_pct": -53.05,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -25.9646,
+          "sd_diff": 21.8967,
+          "ci95_low": -32.3227,
+          "ci95_high": -19.6065,
+          "t_stat": -8.2153,
+          "t_p_two_sided": 1.2177369097383726e-10,
+          "cohens_dz": -1.1858,
+          "sign_wins_a": 3,
+          "sign_wins_b": 35,
+          "sign_ties": 10,
+          "sign_p_two_sided": 6.677873898297548e-08
+        }
+      },
+      "mean_life_s": {
+        "bot_mean": 22.0951,
+        "ref_mean": 42.7502,
+        "rel_gap_pct": -48.32,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -20.6551,
+          "sd_diff": 20.1155,
+          "ci95_low": -26.496,
+          "ci95_high": -14.8142,
+          "t_stat": -7.114,
+          "t_p_two_sided": 5.489618370104159e-09,
+          "cohens_dz": -1.0268,
+          "sign_wins_a": 1,
+          "sign_wins_b": 35,
+          "sign_ties": 12,
+          "sign_p_two_sided": 1.076841726899147e-09
+        }
+      },
+      "survivability_ratio": {
+        "bot_mean": 0.8602,
+        "ref_mean": 0.9689,
+        "rel_gap_pct": -11.21,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.1087,
+          "sd_diff": 0.094,
+          "ci95_low": -0.136,
+          "ci95_high": -0.0814,
+          "t_stat": -8.0087,
+          "t_p_two_sided": 2.4723995059197434e-10,
+          "cohens_dz": -1.156,
+          "sign_wins_a": 1,
+          "sign_wins_b": 35,
+          "sign_ties": 12,
+          "sign_p_two_sided": 1.076841726899147e-09
+        }
+      },
+      "top_speed_ups": {
+        "bot_mean": 63.5214,
+        "ref_mean": 51.0369,
+        "rel_gap_pct": 24.46,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 12.4845,
+          "sd_diff": 12.0537,
+          "ci95_low": 8.9846,
+          "ci95_high": 15.9845,
+          "t_stat": 7.1759,
+          "t_p_two_sided": 4.425282181068473e-09,
+          "cohens_dz": 1.0357,
+          "sign_wins_a": 41,
+          "sign_wins_b": 7,
+          "sign_ties": 0,
+          "sign_p_two_sided": 6.240408438884515e-07
+        }
+      },
+      "landing_accuracy": {
+        "bot_mean": 0.7306,
+        "ref_mean": 0.6574,
+        "rel_gap_pct": 11.14,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.0732,
+          "sd_diff": 0.29,
+          "ci95_low": -0.011,
+          "ci95_high": 0.1575,
+          "t_stat": 1.7497,
+          "t_p_two_sided": 0.08669938901049208,
+          "cohens_dz": 0.2525,
+          "sign_wins_a": 28,
+          "sign_wins_b": 20,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.31232680747326924
+        }
+      },
+      "speed_retention_ratio": {
+        "bot_mean": 0.9912,
+        "ref_mean": 0.8809,
+        "rel_gap_pct": 12.52,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.1103,
+          "sd_diff": 0.2869,
+          "ci95_low": 0.027,
+          "ci95_high": 0.1936,
+          "t_stat": 2.6634,
+          "t_p_two_sided": 0.010560822899590034,
+          "cohens_dz": 0.3844,
+          "sign_wins_a": 35,
+          "sign_wins_b": 13,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.0020881073339964473
+        }
+      },
+      "strafe_alignment_rate": {
+        "bot_mean": 1.0,
+        "ref_mean": 0.2432,
+        "rel_gap_pct": 311.23,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.7568,
+          "sd_diff": 0.2859,
+          "ci95_low": 0.6738,
+          "ci95_high": 0.8398,
+          "t_stat": 18.3421,
+          "t_p_two_sided": 4.659433273258888e-23,
+          "cohens_dz": 2.6475,
+          "sign_wins_a": 47,
+          "sign_wins_b": 0,
+          "sign_ties": 1,
+          "sign_p_two_sided": 1.4210854715202004e-14
+        }
+      },
+      "jump_interval_error_ms": {
+        "bot_mean": 343.8384,
+        "ref_mean": 405.5031,
+        "rel_gap_pct": -15.21,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -61.6648,
+          "sd_diff": 370.429,
+          "ci95_low": -169.2248,
+          "ci95_high": 45.8953,
+          "t_stat": -1.1533,
+          "t_p_two_sided": 0.25460754013690656,
+          "cohens_dz": -0.1665,
+          "sign_wins_a": 23,
+          "sign_wins_b": 25,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.8854334972865132
+        }
+      },
+      "imperfection_rate": {
+        "bot_mean": 0.9986,
+        "ref_mean": 0.5094,
+        "rel_gap_pct": 96.03,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": 0.4892,
+          "sd_diff": 0.3856,
+          "ci95_low": 0.3772,
+          "ci95_high": 0.6012,
+          "t_stat": 8.7902,
+          "t_p_two_sided": 1.731242951762093e-11,
+          "cohens_dz": 1.2688,
+          "sign_wins_a": 36,
+          "sign_wins_b": 0,
+          "sign_ties": 12,
+          "sign_p_two_sided": 2.9103830456733704e-11
+        }
+      },
+      "human_likeness_score": {
+        "bot_mean": 0.0571,
+        "ref_mean": 0.0796,
+        "rel_gap_pct": -28.28,
+        "paired": {
+          "n_pairs": 48,
+          "mean_diff": -0.0225,
+          "sd_diff": 0.0828,
+          "ci95_low": -0.0465,
+          "ci95_high": 0.0015,
+          "t_stat": -1.8846,
+          "t_p_two_sided": 0.06566965876867907,
+          "cohens_dz": -0.272,
+          "sign_wins_a": 23,
+          "sign_wins_b": 25,
+          "sign_ties": 0,
+          "sign_p_two_sided": 0.8854334972865132
+        }
+      }
+    }
+  },
+  "modes": [
+    {
+      "mode_id": 0,
+      "mode_key": "ffa",
+      "name": "Free for All",
+      "status": "active",
+      "sim_tier": "full",
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "krbot2_mode_row": 0,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "aim_accuracy",
+          "metric": "aim_accuracy",
+          "stat_type": "UNMEASURED",
+          "op": "unmeasured",
+          "required": true,
+          "reference": "unmeasured",
+          "rationale": "UNMEASURED required dimension: Blocked on shot-hit counter instrumentation in harness/src/main.rs. Blocks PASS until instrumented.",
+          "metric_audit_status": "UNMEASURED"
+        },
+        {
+          "id": "time_to_first_contact_s",
+          "metric": "time_to_first_contact_s",
+          "stat_type": "UNMEASURED",
+          "op": "unmeasured",
+          "required": true,
+          "reference": "unmeasured",
+          "rationale": "UNMEASURED required dimension: Blocked on first-LOS / engagement event instrumentation in harness/src/metrics.rs. Blocks PASS until instrumented.",
+          "metric_audit_status": "UNMEASURED"
+        },
+        {
+          "id": "trade_rate",
+          "metric": "trade_rate",
+          "stat_type": "UNMEASURED",
+          "op": "unmeasured",
+          "required": true,
+          "reference": "unmeasured",
+          "rationale": "UNMEASURED required dimension: Blocked on multi-bot / team trade window tracking (needs >=2v2). Blocks PASS until instrumented.",
+          "metric_audit_status": "UNMEASURED"
+        },
+        {
+          "id": "damage_per_engagement",
+          "metric": "damage_per_engagement",
+          "stat_type": "UNMEASURED",
+          "op": "unmeasured",
+          "required": true,
+          "reference": "unmeasured",
+          "rationale": "UNMEASURED required dimension: Blocked on engagement segmentation in harness/src/metrics.rs. Blocks PASS until instrumented.",
+          "metric_audit_status": "UNMEASURED"
+        },
+        {
+          "id": "objective_contribution",
+          "metric": "objective_contribution",
+          "stat_type": "UNMEASURED",
+          "op": "unmeasured",
+          "required": true,
+          "reference": "unmeasured",
+          "rationale": "UNMEASURED required dimension: Blocked on ModeFlag, ModeSpawnable, ModeDomZone, ModeBomb entities in engine/kr-server/src/sim.rs. Blocks PASS until instrumented.",
+          "metric_audit_status": "UNMEASURED"
+        }
+      ]
+    },
+    {
+      "mode_id": 1,
+      "mode_key": "tdm",
+      "name": "Team Deathmatch",
+      "status": "active",
+      "sim_tier": "full",
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "krbot2_mode_row": 1,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 2,
+      "mode_key": "point",
+      "name": "Hardpoint",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 2,
+      "train_episodes_target": 100000,
+      "krbot2_mode_row": 2,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 3,
+      "mode_key": "ctf",
+      "name": "Capture the Flag",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "flag_entities",
+        "flag_carry_drop_return",
+        "flag_capture_zone"
+      ],
+      "krbot2_mode_row": 3,
+      "targets": []
+    },
+    {
+      "mode_id": 4,
+      "mode_key": "bhop",
+      "name": "Parkour",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "partial",
+      "missing_mechanics": [
+        "checkpoint_triggers",
+        "own_time_speedrun_clock",
+        "reset_key"
+      ],
+      "krbot2_mode_row": 4,
+      "targets": []
+    },
+    {
+      "mode_id": 5,
+      "mode_key": "hide",
+      "name": "Hide & Seek",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "wait_timers_seeker_lock",
+        "touch_conversion",
+        "no_weapons_runner"
+      ],
+      "krbot2_mode_row": 5,
+      "targets": []
+    },
+    {
+      "mode_id": 6,
+      "mode_key": "infect",
+      "name": "Infected",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "wait_timer_infect",
+        "team_conversion_on_kill",
+        "infected_class_speed"
+      ],
+      "krbot2_mode_row": 6,
+      "targets": []
+    },
+    {
+      "mode_id": 7,
+      "mode_key": "race",
+      "name": "Race",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "score_zone_finish_line",
+        "wait_timer_unlock",
+        "race_clock_sort"
+      ],
+      "krbot2_mode_row": 7,
+      "targets": []
+    },
+    {
+      "mode_id": 8,
+      "mode_key": "lms",
+      "name": "Last Man Standing",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "krbot2_mode_row": 8,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 9,
+      "mode_key": "simon",
+      "name": "Simon Says",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "simon_role_selection",
+        "social_commands"
+      ],
+      "krbot2_mode_row": 9,
+      "targets": []
+    },
+    {
+      "mode_id": 10,
+      "mode_key": "gun",
+      "name": "Gun Game",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "21_weapon_tier_progression",
+        "melee_setback",
+        "keep_loadout"
+      ],
+      "krbot2_mode_row": 10,
+      "targets": []
+    },
+    {
+      "mode_id": 11,
+      "mode_key": "prop",
+      "name": "Prop Hunt",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "prop_disguise_entities",
+        "prop_switches",
+        "taunt_timer"
+      ],
+      "krbot2_mode_row": 11,
+      "targets": []
+    },
+    {
+      "mode_id": 12,
+      "mode_key": "boss",
+      "name": "Boss Hunt",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "boss_role_selection_hp_scaling",
+        "team2_win_condition"
+      ],
+      "krbot2_mode_row": 12,
+      "targets": []
+    },
+    {
+      "mode_id": 13,
+      "mode_key": "clas",
+      "name": "Classic FFA",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "krbot2_mode_row": 13,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.5,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.50 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.2,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.20. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 250.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 250.0 (~73% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.05,
+          "max_sign_p_two_sided": 0.05,
+          "min_cohens_dz": 0.35,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.05, sign_p_two_sided < 0.05, cohens_dz >= 0.35.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 14,
+      "mode_key": "depo",
+      "name": "Deposit",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "kr_tag_spawnables",
+        "tag_hold_stack",
+        "deposit_zone_tick"
+      ],
+      "krbot2_mode_row": 14,
+      "targets": []
+    },
+    {
+      "mode_id": 15,
+      "mode_key": "stalk",
+      "name": "Stalker",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "stalker_v10_leap_wallstick",
+        "stalker_invisibility",
+        "living_dizzy_anticamp"
+      ],
+      "krbot2_mode_row": 15,
+      "targets": []
+    },
+    {
+      "mode_id": 16,
+      "mode_key": "king",
+      "name": "King of the Hill",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "krbot2_mode_row": 16,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 17,
+      "mode_key": "oinc",
+      "name": "One in the Chamber",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "lives_3",
+        "ammo_limit_1_no_reload",
+        "kill_grants_bullet",
+        "10_hp_forced_class"
+      ],
+      "krbot2_mode_row": 17,
+      "targets": []
+    },
+    {
+      "mode_id": 18,
+      "mode_key": "trade",
+      "name": "Trade",
+      "status": "excluded_non_combat",
+      "sim_tier": "non_combat",
+      "missing_mechanics": [
+        "friendly_trade_lobby",
+        "no_combat_objective"
+      ],
+      "krbot2_mode_row": 18,
+      "targets": []
+    },
+    {
+      "mode_id": 19,
+      "mode_key": "kc",
+      "name": "Kill Confirmed",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "dog_tag_spawnables_8s_ttl",
+        "confirm_deny_pickup",
+        "tag_limit_65"
+      ],
+      "krbot2_mode_row": 19,
+      "targets": []
+    },
+    {
+      "mode_id": 20,
+      "mode_key": "def",
+      "name": "Defuse",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "bomb_weapon_17_pickup",
+        "bomb_sites",
+        "2s_plant_4s_defuse_40s_fuse",
+        "lives_1_multi_round"
+      ],
+      "krbot2_mode_row": 20,
+      "targets": []
+    },
+    {
+      "mode_id": 21,
+      "mode_key": "shrp",
+      "name": "Sharp Shooter",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "20s_global_weapon_rotation",
+        "forced_class_9"
+      ],
+      "krbot2_mode_row": 21,
+      "targets": []
+    },
+    {
+      "mode_id": 22,
+      "mode_key": "trai",
+      "name": "Traitor",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "hidden_traitor_roles",
+        "fake_names",
+        "friendly_fire_deduction"
+      ],
+      "krbot2_mode_row": 22,
+      "targets": []
+    },
+    {
+      "mode_id": 23,
+      "mode_key": "raid",
+      "name": "Raid",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "pve_ai_enemies_bosses",
+        "raid_map_triggers",
+        "25min_coop_run"
+      ],
+      "krbot2_mode_row": 23,
+      "targets": []
+    },
+    {
+      "mode_id": 24,
+      "mode_key": "blitz",
+      "name": "Blitz",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "flag_entities",
+        "rush_capture_while_own_flag_away"
+      ],
+      "krbot2_mode_row": 24,
+      "targets": []
+    },
+    {
+      "mode_id": 25,
+      "mode_key": "dom",
+      "name": "Domination",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "multi_dom_zones",
+        "10s_capture_progress",
+        "lockout_1.5x_multiplier"
+      ],
+      "krbot2_mode_row": 25,
+      "targets": []
+    },
+    {
+      "mode_id": 26,
+      "mode_key": "sdm",
+      "name": "Squad Deathmatch",
+      "status": "active",
+      "sim_tier": "full",
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "krbot2_mode_row": 26,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.55,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.55 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.4,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.40. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 280.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 280.0 (~82% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.01,
+          "max_sign_p_two_sided": 0.01,
+          "min_cohens_dz": 0.5,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.01, sign_p_two_sided < 0.01, cohens_dz >= 0.50.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 27,
+      "mode_key": "krank",
+      "name": "Kranked FFA",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "krbot2_mode_row": 27,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.5,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.50 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.2,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.20. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 250.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 250.0 (~73% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.05,
+          "max_sign_p_two_sided": 0.05,
+          "min_cohens_dz": 0.35,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.05, sign_p_two_sided < 0.05, cohens_dz >= 0.35.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 28,
+      "mode_key": "tdf",
+      "name": "Team Defender",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "neutral_oneflag_entity",
+        "carrier_score_multipliers"
+      ],
+      "krbot2_mode_row": 28,
+      "targets": []
+    },
+    {
+      "mode_id": 29,
+      "mode_key": "depoffa",
+      "name": "Deposit FFA",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "kr_tag_spawnables",
+        "tag_hold_stack",
+        "deposit_zone_ffa_750ms"
+      ],
+      "krbot2_mode_row": 29,
+      "targets": []
+    },
+    {
+      "mode_id": 30,
+      "mode_key": "car",
+      "name": "Carrier",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "neutral_oneflag_entity",
+        "ffa_carrier_scoring"
+      ],
+      "krbot2_mode_row": 30,
+      "targets": []
+    },
+    {
+      "mode_id": 31,
+      "mode_key": "aon",
+      "name": "All or Nothing",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "zero_ammo_start",
+        "melee_or_kill_refill",
+        "forced_class_9"
+      ],
+      "krbot2_mode_row": 31,
+      "targets": []
+    },
+    {
+      "mode_id": 32,
+      "mode_key": "md",
+      "name": "Mag Dump",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "no_reload_weapon_box_pickups",
+        "forced_class_9"
+      ],
+      "krbot2_mode_row": 32,
+      "targets": []
+    },
+    {
+      "mode_id": 33,
+      "mode_key": "chs",
+      "name": "Chaos Snipers",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "krbot2_mode_row": 33,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.5,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.50 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.2,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.20. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 250.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 250.0 (~73% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.05,
+          "max_sign_p_two_sided": 0.05,
+          "min_cohens_dz": 0.35,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.05, sign_p_two_sided < 0.05, cohens_dz >= 0.35.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 34,
+      "mode_key": "bhffa",
+      "name": "Bighead FFA",
+      "status": "active",
+      "sim_tier": "partial",
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "krbot2_mode_row": 34,
+      "ablation_compatible": true,
+      "ablation_note": "Evaluate pending Colab checkpoints with --ablation label=path.krbot --skill-gap docs/skill_gap.json",
+      "targets": [
+        {
+          "id": "win_rate_wilson_ci95_low",
+          "metric": "win_rate_wilson.ci95_low",
+          "stat_type": "WilsonInterval",
+          "op": ">=",
+          "value": 0.5,
+          "required": true,
+          "reference": "all_opponents_round_robin",
+          "rationale": "Held-out/overall Wilson 95% lower bound >= 0.50 (matches docs/mode_training_plan.md bar vs native_autobhop).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "kd_ratio_mean",
+          "metric": "kd_ratio.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 1.2,
+          "required": true,
+          "reference": "cs2_proxy_expert (2.18 K/D)",
+          "rationale": "Close at least 60% of the K/D gap from simbots_pro_nn (0.35) to cs2_proxy_expert (2.18): target 1.20. Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "damage_per_round_mean",
+          "metric": "damage_per_round.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 250.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (341.3 dmg/rd)",
+          "rationale": "Minimum sustained damage per 60s episode >= 250.0 (~73% of cs2_proxy_expert 341.3). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "top_speed_ups_mean",
+          "metric": "top_speed_ups.ci95_low",
+          "stat_type": "MeanInterval",
+          "op": ">=",
+          "value": 60.0,
+          "required": true,
+          "reference": "cs2_proxy_expert (51.5 u/s) / native_autobhop (115.2 u/s)",
+          "rationale": "Retain meaningful bhop/slidehop speed advantage over walking proxy (51.5 u/s). Enforces MeanInterval.ci95_low (not point mean).",
+          "metric_audit_status": "combat_hardened"
+        },
+        {
+          "id": "imperfection_rate_band",
+          "metric": "imperfection_rate.mean",
+          "stat_type": "MeanInterval",
+          "op": "between",
+          "low": 0.03,
+          "high": 0.1,
+          "required": false,
+          "reference": "PPO training band [0.03, 0.10] (PROV)",
+          "rationale": "Anti-robotic movement band from docs/mode_training_plan.md; advisory until trained Colab checkpoints and human reference land.",
+          "metric_audit_status": "provisional_under_adversarial_audit"
+        },
+        {
+          "id": "paired_kill_diff_vs_hard",
+          "metric": "kill_diff_paired",
+          "stat_type": "PairedTest",
+          "reference_agent": "cs2_proxy_hard",
+          "op": "beats",
+          "max_t_p_two_sided": 0.05,
+          "max_sign_p_two_sided": 0.05,
+          "min_cohens_dz": 0.35,
+          "required": true,
+          "rationale": "Must beat cs2_proxy_hard (33.8% WR) with PairedTest.t_p_two_sided < 0.05, sign_p_two_sided < 0.05, cohens_dz >= 0.35.",
+          "metric_audit_status": "combat_hardened"
+        }
+      ]
+    },
+    {
+      "mode_id": 35,
+      "mode_key": "zom",
+      "name": "Zombies",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "zombie_ai_waves",
+        "points_economy_buy_stations",
+        "finite_ammo_powerups"
+      ],
+      "krbot2_mode_row": 35,
+      "targets": []
+    },
+    {
+      "mode_id": 36,
+      "mode_key": "imp",
+      "name": "Impulsed",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "impulse_knockback_3x_non_obj",
+        "explosive_loadout_5_22",
+        "chaos_movement"
+      ],
+      "krbot2_mode_row": 36,
+      "targets": []
+    },
+    {
+      "mode_id": 37,
+      "mode_key": "candy",
+      "name": "Candy Heist",
+      "status": "blocked_missing_sim_entities",
+      "sim_tier": "missing_entities",
+      "missing_mechanics": [
+        "krunkscript_hollowmere_doors_cauldron_hollowmen"
+      ],
+      "krbot2_mode_row": 37,
+      "targets": []
+    }
+  ],
+  "band_alone_insufficient_finding": {
+    "date": "2026-12-24",
+    "rule": "15.0 to 85.0 ms shared dwell rule",
+    "bot": "do-nothing bot (0% WR, 94 hops at 1-tick 33.33 ms, 6 hops at 0-tick 0.00 ms)",
+    "imp_rate": 0.06,
+    "band_excess": 0.0,
+    "penalty": 0.0,
+    "conclusion": "The imperfection band alone cannot distinguish a strong bot from a do-nothing bot; the combat skill-gap gate is load-bearing."
+  },
+  "gate_exit_codes": {
+    "Pass": 0,
+    "Fail": 2,
+    "BlockedNonActive": 3
+  },
+  "gate_fail_closed_invariants": [
+    "unknown metric -> FAIL_UNKNOWN_METRIC (exit 2 when required)",
+    "missing reference_agent -> FAIL_MISSING_REF (exit 2 when required)",
+    "non-active mode -> SKIP_NON_ACTIVE / BLOCKED_NON_ACTIVE (exit 3, never PASS)",
+    "kd_ratio, damage_per_round, top_speed_ups enforce MeanInterval.ci95_low (not point mean)",
+    "unmeasured dimensions always print UNMEASURED (exit 2 when required)"
+  ]
+}

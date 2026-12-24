@@ -1,0 +1,5133 @@
+{
+  "schema_version": "1.0.0",
+  "generated_date": "2026-12-24",
+  "sources": {
+    "modes_matrix": "/home/dev/src/krunkbots/docs/modes_matrix.json",
+    "official_maps_dir": "/home/dev/src/KrunkNative/assets/maps/official",
+    "weapon_table": "/home/dev/src/KrunkRust/engine/kr-server/src/sim.rs:135-151",
+    "validation_results": "/home/dev/src/krunkbots/docs/validation_results.json",
+    "reference_provisional": "/home/dev/src/krunkbots/data/reference_provisional.json"
+  },
+  "host_context": {
+    "cpu": "AMD Ryzen 9 7950X (28 threads, avx2 non-FMA)",
+    "release_throughput_eps_per_s": 90.09,
+    "release_throughput_ticks_per_s": 162170,
+    "ms_per_1800_tick_episode": 11.1,
+    "per_agent_us_per_tick": {
+      "simbots_pro_nn": 20.22,
+      "simbots_casual_nn": 8.45,
+      "cs2_proxy_expert": 2.22,
+      "native_autobhop": 1.86
+    },
+    "validation_loadavg": "92.53 86.57 73.07 58/7813 569202"
+  },
+  "coverage": {
+    "total_modes": 38,
+    "harness_ready_modes": 10,
+    "blocked_modes": 28,
+    "official_maps_analyzed": 47,
+    "harness_evaluated_maps": 6
+  },
+  "movement_speeds_measured_ups": {
+    "cs2_proxy_expert_top_speed": 51.54,
+    "native_autobhop_top_speed": 115.25,
+    "greedy_walk_baseline_top_speed": 52.82,
+    "simbots_pro_nn_top_speed": 61.79
+  },
+  "weapons": [
+    {
+      "id": 0,
+      "name": "Sniper Rifle",
+      "damage": 100,
+      "hs_mult": 1.5,
+      "range_u": 1000.0,
+      "fire_cd_s": 1.0,
+      "reload_s": 1.9,
+      "mag": 3,
+      "dps_body": 100.0,
+      "optimal_range": "long (>=400 u)"
+    },
+    {
+      "id": 1,
+      "name": "Assault Rifle",
+      "damage": 23,
+      "hs_mult": 1.5,
+      "range_u": 700.0,
+      "fire_cd_s": 0.115,
+      "reload_s": 1.5,
+      "mag": 30,
+      "dps_body": 200.0,
+      "optimal_range": "mid (160-400 u)"
+    },
+    {
+      "id": 3,
+      "name": "Submachine Gun",
+      "damage": 18,
+      "hs_mult": 1.5,
+      "range_u": 700.0,
+      "fire_cd_s": 0.095,
+      "reload_s": 1.0,
+      "mag": 24,
+      "dps_body": 189.5,
+      "optimal_range": "close (<160 u)"
+    },
+    {
+      "id": 4,
+      "name": "Revolver",
+      "damage": 66,
+      "hs_mult": 1.5,
+      "range_u": 700.0,
+      "fire_cd_s": 0.45,
+      "reload_s": 0.9,
+      "mag": 6,
+      "dps_body": 146.7,
+      "optimal_range": "mid (160-400 u)"
+    },
+    {
+      "id": 5,
+      "name": "Shotgun",
+      "damage": 50,
+      "hs_mult": 1.25,
+      "range_u": 160.0,
+      "fire_cd_s": 0.45,
+      "reload_s": 1.1,
+      "mag": 2,
+      "dps_body": 111.1,
+      "optimal_range": "close (<160 u)"
+    },
+    {
+      "id": 6,
+      "name": "Machine Gun",
+      "damage": 17,
+      "hs_mult": 1.5,
+      "range_u": 700.0,
+      "fire_cd_s": 0.13,
+      "reload_s": 3.3,
+      "mag": 60,
+      "dps_body": 130.8,
+      "optimal_range": "mid (160-400 u)"
+    },
+    {
+      "id": 7,
+      "name": "Semi Auto",
+      "damage": 35,
+      "hs_mult": 1.5,
+      "range_u": 1000.0,
+      "fire_cd_s": 0.15,
+      "reload_s": 1.2,
+      "mag": 8,
+      "dps_body": 233.3,
+      "optimal_range": "mid-long (160-700 u)"
+    },
+    {
+      "id": 14,
+      "name": "Famas",
+      "damage": 28,
+      "hs_mult": 1.5,
+      "range_u": 900.0,
+      "fire_cd_s": 0.33,
+      "reload_s": 1.5,
+      "mag": 24,
+      "dps_body": 84.8,
+      "optimal_range": "mid-long (160-500 u)"
+    }
+  ],
+  "maps": [
+    {
+      "file": "00_burg.json",
+      "name": "Burg",
+      "modes": [
+        0,
+        1
+      ],
+      "total_objects": 1627,
+      "solid_boxes": 346,
+      "cover_boxes_4_to_26u": 152,
+      "playable_bounds_xz": [
+        -229.0,
+        310.0,
+        -471.0,
+        145.0
+      ],
+      "playable_area_u2": 332024.0,
+      "solid_bounds_y": [
+        -38.0,
+        186.0
+      ],
+      "cover_density_eye_grid24": 0.4358,
+      "choke_cells_grid24": 10,
+      "open_cells_grid24": 325,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "2": 1,
+        "0": 2,
+        "1": 3,
+        "3": 3
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 10.6,
+      "sightline_p25_u": 13.9,
+      "sightline_median_u": 26.8,
+      "sightline_p75_u": 62.4,
+      "sightline_p90_u": 135.5,
+      "sightline_close_lt160_frac": 0.931,
+      "sightline_mid_160_400_frac": 0.062,
+      "sightline_long_ge400_frac": 0.007,
+      "spawn_dist_min_u": 118.3,
+      "spawn_dist_median_u": 331.4,
+      "spawn_dist_p90_u": 520.8,
+      "spawn_dist_max_u": 728.2,
+      "rotation_time_walk_median_s": 6.43,
+      "rotation_time_bhop_median_s": 2.88,
+      "rotation_time_walk_p90_s": 10.11,
+      "rotation_time_bhop_p90_s": 4.52,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "ai_spawner": 13
+      },
+      "spawn_to_obj_median_u": 82.3,
+      "spawn_to_obj_walk_s": 1.6,
+      "spawn_to_obj_bhop_s": 0.71
+    },
+    {
+      "file": "01_littletown.json",
+      "name": "Littletown",
+      "modes": null,
+      "total_objects": 1302,
+      "solid_boxes": 432,
+      "cover_boxes_4_to_26u": 209,
+      "playable_bounds_xz": [
+        -308.0,
+        454.0,
+        -134.0,
+        369.0
+      ],
+      "playable_area_u2": 383286.0,
+      "solid_bounds_y": [
+        -4.0,
+        120.0
+      ],
+      "cover_density_eye_grid24": 0.1302,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 501,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "2": 5,
+        "3": 3,
+        "0": 2
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 15.2,
+      "sightline_p25_u": 21.5,
+      "sightline_median_u": 35.8,
+      "sightline_p75_u": 66.5,
+      "sightline_p90_u": 147.7,
+      "sightline_close_lt160_frac": 0.912,
+      "sightline_mid_160_400_frac": 0.081,
+      "sightline_long_ge400_frac": 0.006,
+      "spawn_dist_min_u": 54.5,
+      "spawn_dist_median_u": 441.6,
+      "spawn_dist_p90_u": 664.9,
+      "spawn_dist_max_u": 753.2,
+      "rotation_time_walk_median_s": 8.58,
+      "rotation_time_bhop_median_s": 3.83,
+      "rotation_time_walk_p90_s": 12.91,
+      "rotation_time_bhop_p90_s": 5.77,
+      "objective_entities": {
+        "objective": 3,
+        "flag": 3,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 62.1,
+      "spawn_to_obj_walk_s": 1.21,
+      "spawn_to_obj_bhop_s": 0.54
+    },
+    {
+      "file": "02_sandstorm.json",
+      "name": "Sandstorm",
+      "modes": null,
+      "total_objects": 1362,
+      "solid_boxes": 303,
+      "cover_boxes_4_to_26u": 150,
+      "playable_bounds_xz": [
+        -266.0,
+        310.0,
+        -379.0,
+        182.0
+      ],
+      "playable_area_u2": 323136.0,
+      "solid_bounds_y": [
+        -4.0,
+        228.0
+      ],
+      "cover_density_eye_grid24": 0.5764,
+      "choke_cells_grid24": 9,
+      "open_cells_grid24": 244,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "0": 3,
+        "1": 4,
+        "2": 1,
+        "3": 1
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 8.5,
+      "sightline_p25_u": 12.0,
+      "sightline_median_u": 21.2,
+      "sightline_p75_u": 51.2,
+      "sightline_p90_u": 105.9,
+      "sightline_close_lt160_frac": 0.972,
+      "sightline_mid_160_400_frac": 0.028,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 18.6,
+      "spawn_dist_median_u": 368.6,
+      "spawn_dist_p90_u": 535.8,
+      "spawn_dist_max_u": 672.8,
+      "rotation_time_walk_median_s": 7.16,
+      "rotation_time_bhop_median_s": 3.2,
+      "rotation_time_walk_p90_s": 10.4,
+      "rotation_time_bhop_p90_s": 4.65,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "dom_zone": 3,
+        "ai_spawner": 8
+      },
+      "spawn_to_obj_median_u": 81.3,
+      "spawn_to_obj_walk_s": 1.58,
+      "spawn_to_obj_bhop_s": 0.71
+    },
+    {
+      "file": "03_subzero.json",
+      "name": "Subzero",
+      "modes": null,
+      "total_objects": 1288,
+      "solid_boxes": 278,
+      "cover_boxes_4_to_26u": 153,
+      "playable_bounds_xz": [
+        -330.0,
+        392.0,
+        -358.0,
+        84.0
+      ],
+      "playable_area_u2": 319124.0,
+      "solid_bounds_y": [
+        -60.0,
+        136.0
+      ],
+      "cover_density_eye_grid24": 0.4861,
+      "choke_cells_grid24": 18,
+      "open_cells_grid24": 296,
+      "spawn_count": 12,
+      "spawn_team_counts": {
+        "3": 3,
+        "2": 3,
+        "1": 2,
+        "0": 4
+      },
+      "sightline_count": 192,
+      "sightline_p10_u": 11.9,
+      "sightline_p25_u": 14.1,
+      "sightline_median_u": 29.0,
+      "sightline_p75_u": 75.0,
+      "sightline_p90_u": 138.1,
+      "sightline_close_lt160_frac": 0.911,
+      "sightline_mid_160_400_frac": 0.031,
+      "sightline_long_ge400_frac": 0.057,
+      "spawn_dist_min_u": 25.1,
+      "spawn_dist_median_u": 325.7,
+      "spawn_dist_p90_u": 591.8,
+      "spawn_dist_max_u": 709.5,
+      "rotation_time_walk_median_s": 6.32,
+      "rotation_time_bhop_median_s": 2.83,
+      "rotation_time_walk_p90_s": 11.49,
+      "rotation_time_bhop_p90_s": 5.14,
+      "objective_entities": {
+        "objective": 4,
+        "dom_zone": 3,
+        "flag": 3,
+        "weapon_pickup": 1,
+        "bomb_site": 2
+      },
+      "spawn_to_obj_median_u": 52.5,
+      "spawn_to_obj_walk_s": 1.02,
+      "spawn_to_obj_bhop_s": 0.46
+    },
+    {
+      "file": "04_undergrowth.json",
+      "name": "Undergrowth",
+      "modes": null,
+      "total_objects": 1371,
+      "solid_boxes": 663,
+      "cover_boxes_4_to_26u": 319,
+      "playable_bounds_xz": [
+        -274.0,
+        191.0,
+        -310.0,
+        323.0
+      ],
+      "playable_area_u2": 294345.0,
+      "solid_bounds_y": [
+        51.0,
+        177.0
+      ],
+      "cover_density_eye_grid24": 0.5278,
+      "choke_cells_grid24": 14,
+      "open_cells_grid24": 272,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "1": 4,
+        "2": 2,
+        "0": 2,
+        "3": 2
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 9.7,
+      "sightline_p25_u": 13.0,
+      "sightline_median_u": 23.4,
+      "sightline_p75_u": 60.0,
+      "sightline_p90_u": 98.2,
+      "sightline_close_lt160_frac": 0.969,
+      "sightline_mid_160_400_frac": 0.031,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 23.9,
+      "spawn_dist_median_u": 306.8,
+      "spawn_dist_p90_u": 522.2,
+      "spawn_dist_max_u": 588.4,
+      "rotation_time_walk_median_s": 5.96,
+      "rotation_time_bhop_median_s": 2.66,
+      "rotation_time_walk_p90_s": 10.14,
+      "rotation_time_bhop_p90_s": 4.53,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3,
+        "ai_spawner": 9
+      },
+      "spawn_to_obj_median_u": 55.0,
+      "spawn_to_obj_walk_s": 1.07,
+      "spawn_to_obj_bhop_s": 0.48
+    },
+    {
+      "file": "05_shipment.json",
+      "name": "Shipment",
+      "modes": null,
+      "total_objects": 1173,
+      "solid_boxes": 216,
+      "cover_boxes_4_to_26u": 121,
+      "playable_bounds_xz": [
+        -201.0,
+        472.0,
+        -381.0,
+        260.0
+      ],
+      "playable_area_u2": 431393.0,
+      "solid_bounds_y": [
+        -8.0,
+        180.0
+      ],
+      "cover_density_eye_grid24": 0.3958,
+      "choke_cells_grid24": 9,
+      "open_cells_grid24": 348,
+      "spawn_count": 7,
+      "spawn_team_counts": {
+        "0": 3,
+        "3": 2,
+        "1": 2
+      },
+      "sightline_count": 112,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 7.0,
+      "sightline_median_u": 15.8,
+      "sightline_p75_u": 39.9,
+      "sightline_p90_u": 106.5,
+      "sightline_close_lt160_frac": 0.938,
+      "sightline_mid_160_400_frac": 0.062,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 151.4,
+      "spawn_dist_median_u": 487.0,
+      "spawn_dist_p90_u": 718.2,
+      "spawn_dist_max_u": 794.0,
+      "rotation_time_walk_median_s": 9.46,
+      "rotation_time_bhop_median_s": 4.23,
+      "rotation_time_walk_p90_s": 13.95,
+      "rotation_time_bhop_p90_s": 6.23,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2,
+        "dom_zone": 3,
+        "ai_spawner": 4
+      },
+      "spawn_to_obj_median_u": 111.9,
+      "spawn_to_obj_walk_s": 2.17,
+      "spawn_to_obj_bhop_s": 0.97
+    },
+    {
+      "file": "06_freight.json",
+      "name": "Freight",
+      "modes": null,
+      "total_objects": 1252,
+      "solid_boxes": 463,
+      "cover_boxes_4_to_26u": 190,
+      "playable_bounds_xz": [
+        -47.0,
+        389.5,
+        -435.5,
+        199.0
+      ],
+      "playable_area_u2": 276959.2,
+      "solid_bounds_y": [
+        -68.0,
+        214.0
+      ],
+      "cover_density_eye_grid24": 0.4271,
+      "choke_cells_grid24": 14,
+      "open_cells_grid24": 330,
+      "spawn_count": 11,
+      "spawn_team_counts": {
+        "2": 4,
+        "3": 4,
+        "1": 2,
+        "0": 1
+      },
+      "sightline_count": 176,
+      "sightline_p10_u": 7.0,
+      "sightline_p25_u": 10.2,
+      "sightline_median_u": 22.1,
+      "sightline_p75_u": 56.8,
+      "sightline_p90_u": 113.8,
+      "sightline_close_lt160_frac": 0.966,
+      "sightline_mid_160_400_frac": 0.017,
+      "sightline_long_ge400_frac": 0.017,
+      "spawn_dist_min_u": 4.5,
+      "spawn_dist_median_u": 305.1,
+      "spawn_dist_p90_u": 503.1,
+      "spawn_dist_max_u": 579.2,
+      "rotation_time_walk_median_s": 5.93,
+      "rotation_time_bhop_median_s": 2.65,
+      "rotation_time_walk_p90_s": 9.77,
+      "rotation_time_bhop_p90_s": 4.37,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "bomb_site": 2,
+        "weapon_pickup": 1
+      },
+      "spawn_to_obj_median_u": 93.9,
+      "spawn_to_obj_walk_s": 1.82,
+      "spawn_to_obj_bhop_s": 0.82
+    },
+    {
+      "file": "07_lostworld.json",
+      "name": "Lostworld",
+      "modes": [
+        0,
+        1
+      ],
+      "total_objects": 1336,
+      "solid_boxes": 336,
+      "cover_boxes_4_to_26u": 174,
+      "playable_bounds_xz": [
+        -372.5,
+        391.0,
+        -271.0,
+        172.0
+      ],
+      "playable_area_u2": 338230.5,
+      "solid_bounds_y": [
+        -18.0,
+        316.0
+      ],
+      "cover_density_eye_grid24": 0.3403,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 380,
+      "spawn_count": 14,
+      "spawn_team_counts": {
+        "1": 6,
+        "0": 6,
+        "2": 2
+      },
+      "sightline_count": 224,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 8.1,
+      "sightline_median_u": 21.1,
+      "sightline_p75_u": 72.9,
+      "sightline_p90_u": 144.4,
+      "sightline_close_lt160_frac": 0.915,
+      "sightline_mid_160_400_frac": 0.062,
+      "sightline_long_ge400_frac": 0.022,
+      "spawn_dist_min_u": 15.9,
+      "spawn_dist_median_u": 306.3,
+      "spawn_dist_p90_u": 554.1,
+      "spawn_dist_max_u": 699.9,
+      "rotation_time_walk_median_s": 5.95,
+      "rotation_time_bhop_median_s": 2.66,
+      "rotation_time_walk_p90_s": 10.76,
+      "rotation_time_bhop_p90_s": 4.81,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "weapon_pickup": 1,
+        "bomb_site": 2
+      },
+      "spawn_to_obj_median_u": 88.5,
+      "spawn_to_obj_walk_s": 1.72,
+      "spawn_to_obj_bhop_s": 0.77
+    },
+    {
+      "file": "08_citadel.json",
+      "name": "Citadel",
+      "modes": null,
+      "total_objects": 1399,
+      "solid_boxes": 373,
+      "cover_boxes_4_to_26u": 141,
+      "playable_bounds_xz": [
+        -338.0,
+        370.0,
+        -437.0,
+        58.0
+      ],
+      "playable_area_u2": 350460.0,
+      "solid_bounds_y": [
+        11.0,
+        576.0
+      ],
+      "cover_density_eye_grid24": 0.6076,
+      "choke_cells_grid24": 25,
+      "open_cells_grid24": 226,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "3": 2,
+        "0": 3,
+        "1": 4
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 8.5,
+      "sightline_p25_u": 12.7,
+      "sightline_median_u": 16.9,
+      "sightline_p75_u": 39.2,
+      "sightline_p90_u": 91.6,
+      "sightline_close_lt160_frac": 0.958,
+      "sightline_mid_160_400_frac": 0.042,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 10.0,
+      "spawn_dist_median_u": 342.1,
+      "spawn_dist_p90_u": 634.0,
+      "spawn_dist_max_u": 669.4,
+      "rotation_time_walk_median_s": 6.64,
+      "rotation_time_bhop_median_s": 2.97,
+      "rotation_time_walk_p90_s": 12.31,
+      "rotation_time_bhop_p90_s": 5.5,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 65.5,
+      "spawn_to_obj_walk_s": 1.27,
+      "spawn_to_obj_bhop_s": 0.57
+    },
+    {
+      "file": "09_oasis.json",
+      "name": "Oasis",
+      "modes": [
+        0,
+        1
+      ],
+      "total_objects": 1338,
+      "solid_boxes": 344,
+      "cover_boxes_4_to_26u": 179,
+      "playable_bounds_xz": [
+        -248.0,
+        251.0,
+        -344.0,
+        166.0
+      ],
+      "playable_area_u2": 254490.0,
+      "solid_bounds_y": [
+        -115.0,
+        261.0
+      ],
+      "cover_density_eye_grid24": 0.5226,
+      "choke_cells_grid24": 3,
+      "open_cells_grid24": 275,
+      "spawn_count": 8,
+      "spawn_team_counts": {
+        "2": 3,
+        "1": 2,
+        "0": 3
+      },
+      "sightline_count": 128,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 8.1,
+      "sightline_median_u": 14.5,
+      "sightline_p75_u": 53.2,
+      "sightline_p90_u": 115.2,
+      "sightline_close_lt160_frac": 0.977,
+      "sightline_mid_160_400_frac": 0.023,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 107.2,
+      "spawn_dist_median_u": 267.7,
+      "spawn_dist_p90_u": 429.6,
+      "spawn_dist_max_u": 537.0,
+      "rotation_time_walk_median_s": 5.2,
+      "rotation_time_bhop_median_s": 2.32,
+      "rotation_time_walk_p90_s": 8.34,
+      "rotation_time_bhop_p90_s": 3.73,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 122.8,
+      "spawn_to_obj_walk_s": 2.38,
+      "spawn_to_obj_bhop_s": 1.07
+    },
+    {
+      "file": "10_kanji.json",
+      "name": "Kanji",
+      "modes": null,
+      "total_objects": 1938,
+      "solid_boxes": 307,
+      "cover_boxes_4_to_26u": 165,
+      "playable_bounds_xz": [
+        -375.0,
+        223.0,
+        -614.0,
+        4.0
+      ],
+      "playable_area_u2": 369564.0,
+      "solid_bounds_y": [
+        -1149.0,
+        387.0
+      ],
+      "cover_density_eye_grid24": 0.2812,
+      "choke_cells_grid24": 7,
+      "open_cells_grid24": 414,
+      "spawn_count": 12,
+      "spawn_team_counts": {
+        "0": 4,
+        "2": 4,
+        "3": 1,
+        "1": 3
+      },
+      "sightline_count": 192,
+      "sightline_p10_u": 11.0,
+      "sightline_p25_u": 14.6,
+      "sightline_median_u": 48.2,
+      "sightline_p75_u": 204.9,
+      "sightline_p90_u": 1000.0,
+      "sightline_close_lt160_frac": 0.708,
+      "sightline_mid_160_400_frac": 0.073,
+      "sightline_long_ge400_frac": 0.219,
+      "spawn_dist_min_u": 25.3,
+      "spawn_dist_median_u": 295.1,
+      "spawn_dist_p90_u": 516.1,
+      "spawn_dist_max_u": 690.7,
+      "rotation_time_walk_median_s": 5.73,
+      "rotation_time_bhop_median_s": 2.56,
+      "rotation_time_walk_p90_s": 10.02,
+      "rotation_time_bhop_p90_s": 4.48,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 136.1,
+      "spawn_to_obj_walk_s": 2.64,
+      "spawn_to_obj_bhop_s": 1.18
+    },
+    {
+      "file": "11_industry.json",
+      "name": "Industry",
+      "modes": null,
+      "total_objects": 1428,
+      "solid_boxes": 521,
+      "cover_boxes_4_to_26u": 281,
+      "playable_bounds_xz": [
+        -255.0,
+        237.0,
+        -423.0,
+        157.0
+      ],
+      "playable_area_u2": 285360.0,
+      "solid_bounds_y": [
+        -19.0,
+        113.0
+      ],
+      "cover_density_eye_grid24": 0.3594,
+      "choke_cells_grid24": 9,
+      "open_cells_grid24": 369,
+      "spawn_count": 7,
+      "spawn_team_counts": {
+        "1": 2,
+        "0": 4,
+        "3": 1
+      },
+      "sightline_count": 112,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 7.5,
+      "sightline_median_u": 13.0,
+      "sightline_p75_u": 56.9,
+      "sightline_p90_u": 86.2,
+      "sightline_close_lt160_frac": 0.973,
+      "sightline_mid_160_400_frac": 0.027,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 1.0,
+      "spawn_dist_median_u": 390.3,
+      "spawn_dist_p90_u": 577.7,
+      "spawn_dist_max_u": 601.7,
+      "rotation_time_walk_median_s": 7.58,
+      "rotation_time_bhop_median_s": 3.39,
+      "rotation_time_walk_p90_s": 11.22,
+      "rotation_time_bhop_p90_s": 5.01,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3,
+        "ai_spawner": 9
+      },
+      "spawn_to_obj_median_u": 51.9,
+      "spawn_to_obj_walk_s": 1.01,
+      "spawn_to_obj_bhop_s": 0.45
+    },
+    {
+      "file": "12_lumber.json",
+      "name": "Lumber",
+      "modes": null,
+      "total_objects": 1794,
+      "solid_boxes": 941,
+      "cover_boxes_4_to_26u": 377,
+      "playable_bounds_xz": [
+        -328.0,
+        320.0,
+        -362.0,
+        358.0
+      ],
+      "playable_area_u2": 466560.0,
+      "solid_bounds_y": [
+        15.0,
+        173.0
+      ],
+      "cover_density_eye_grid24": 0.2865,
+      "choke_cells_grid24": 6,
+      "open_cells_grid24": 411,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "1": 4,
+        "3": 2,
+        "0": 1,
+        "2": 2
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 6.1,
+      "sightline_p25_u": 13.1,
+      "sightline_median_u": 24.7,
+      "sightline_p75_u": 74.5,
+      "sightline_p90_u": 158.0,
+      "sightline_close_lt160_frac": 0.896,
+      "sightline_mid_160_400_frac": 0.09,
+      "sightline_long_ge400_frac": 0.014,
+      "spawn_dist_min_u": 48.3,
+      "spawn_dist_median_u": 394.7,
+      "spawn_dist_p90_u": 658.6,
+      "spawn_dist_max_u": 746.0,
+      "rotation_time_walk_median_s": 7.66,
+      "rotation_time_bhop_median_s": 3.43,
+      "rotation_time_walk_p90_s": 12.79,
+      "rotation_time_bhop_p90_s": 5.72,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 3,
+        "ai_spawner": 6
+      },
+      "spawn_to_obj_median_u": 97.8,
+      "spawn_to_obj_walk_s": 1.9,
+      "spawn_to_obj_bhop_s": 0.85
+    },
+    {
+      "file": "13_evacuation.json",
+      "name": "Evacuation",
+      "modes": null,
+      "total_objects": 1444,
+      "solid_boxes": 535,
+      "cover_boxes_4_to_26u": 224,
+      "playable_bounds_xz": [
+        -261.0,
+        382.0,
+        -301.0,
+        293.0
+      ],
+      "playable_area_u2": 381942.0,
+      "solid_bounds_y": [
+        -30.0,
+        159.0
+      ],
+      "cover_density_eye_grid24": 0.3646,
+      "choke_cells_grid24": 8,
+      "open_cells_grid24": 366,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "1": 4,
+        "0": 1,
+        "2": 5
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 6.0,
+      "sightline_p25_u": 10.1,
+      "sightline_median_u": 16.8,
+      "sightline_p75_u": 53.8,
+      "sightline_p90_u": 130.4,
+      "sightline_close_lt160_frac": 0.956,
+      "sightline_mid_160_400_frac": 0.044,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 399.4,
+      "spawn_dist_p90_u": 585.5,
+      "spawn_dist_max_u": 735.2,
+      "rotation_time_walk_median_s": 7.76,
+      "rotation_time_bhop_median_s": 3.47,
+      "rotation_time_walk_p90_s": 11.37,
+      "rotation_time_bhop_p90_s": 5.08,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3
+      },
+      "spawn_to_obj_median_u": 95.9,
+      "spawn_to_obj_walk_s": 1.86,
+      "spawn_to_obj_bhop_s": 0.83
+    },
+    {
+      "file": "14_site.json",
+      "name": "Site",
+      "modes": null,
+      "total_objects": 1425,
+      "solid_boxes": 575,
+      "cover_boxes_4_to_26u": 218,
+      "playable_bounds_xz": [
+        -209.0,
+        229.0,
+        -379.0,
+        242.0
+      ],
+      "playable_area_u2": 271998.0,
+      "solid_bounds_y": [
+        -60.0,
+        470.0
+      ],
+      "cover_density_eye_grid24": 0.3194,
+      "choke_cells_grid24": 4,
+      "open_cells_grid24": 392,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "1": 3,
+        "2": 1,
+        "3": 4,
+        "0": 1
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 4.3,
+      "sightline_p25_u": 5.4,
+      "sightline_median_u": 15.7,
+      "sightline_p75_u": 70.5,
+      "sightline_p90_u": 130.6,
+      "sightline_close_lt160_frac": 0.951,
+      "sightline_mid_160_400_frac": 0.049,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 79.2,
+      "spawn_dist_median_u": 303.4,
+      "spawn_dist_p90_u": 485.8,
+      "spawn_dist_max_u": 617.2,
+      "rotation_time_walk_median_s": 5.89,
+      "rotation_time_bhop_median_s": 2.63,
+      "rotation_time_walk_p90_s": 9.43,
+      "rotation_time_bhop_p90_s": 4.22,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "ai_spawner": 9
+      },
+      "spawn_to_obj_median_u": 75.5,
+      "spawn_to_obj_walk_s": 1.47,
+      "spawn_to_obj_bhop_s": 0.66
+    },
+    {
+      "file": "15_skytemple.json",
+      "name": "SkyTemple",
+      "modes": null,
+      "total_objects": 1351,
+      "solid_boxes": 355,
+      "cover_boxes_4_to_26u": 168,
+      "playable_bounds_xz": [
+        -461.0,
+        23.0,
+        -56.0,
+        532.0
+      ],
+      "playable_area_u2": 284592.0,
+      "solid_bounds_y": [
+        55.0,
+        469.0
+      ],
+      "cover_density_eye_grid24": 0.6806,
+      "choke_cells_grid24": 15,
+      "open_cells_grid24": 184,
+      "spawn_count": 8,
+      "spawn_team_counts": {
+        "1": 2,
+        "2": 2,
+        "3": 2,
+        "0": 2
+      },
+      "sightline_count": 128,
+      "sightline_p10_u": 6.5,
+      "sightline_p25_u": 11.9,
+      "sightline_median_u": 28.3,
+      "sightline_p75_u": 79.9,
+      "sightline_p90_u": 159.1,
+      "sightline_close_lt160_frac": 0.898,
+      "sightline_mid_160_400_frac": 0.047,
+      "sightline_long_ge400_frac": 0.055,
+      "spawn_dist_min_u": 64.0,
+      "spawn_dist_median_u": 314.0,
+      "spawn_dist_p90_u": 466.4,
+      "spawn_dist_max_u": 528.8,
+      "rotation_time_walk_median_s": 6.1,
+      "rotation_time_bhop_median_s": 2.73,
+      "rotation_time_walk_p90_s": 9.06,
+      "rotation_time_bhop_p90_s": 4.05,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 118.6,
+      "spawn_to_obj_walk_s": 2.3,
+      "spawn_to_obj_bhop_s": 1.03
+    },
+    {
+      "file": "16_lagoon.json",
+      "name": "Lagoon",
+      "modes": null,
+      "total_objects": 1493,
+      "solid_boxes": 345,
+      "cover_boxes_4_to_26u": 116,
+      "playable_bounds_xz": [
+        -297.0,
+        310.0,
+        -366.0,
+        314.0
+      ],
+      "playable_area_u2": 412760.0,
+      "solid_bounds_y": [
+        19.0,
+        177.0
+      ],
+      "cover_density_eye_grid24": 0.3993,
+      "choke_cells_grid24": 16,
+      "open_cells_grid24": 346,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "1": 7,
+        "0": 2,
+        "2": 1
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 7.0,
+      "sightline_p25_u": 8.5,
+      "sightline_median_u": 13.0,
+      "sightline_p75_u": 90.1,
+      "sightline_p90_u": 164.8,
+      "sightline_close_lt160_frac": 0.881,
+      "sightline_mid_160_400_frac": 0.075,
+      "sightline_long_ge400_frac": 0.044,
+      "spawn_dist_min_u": 82.2,
+      "spawn_dist_median_u": 361.0,
+      "spawn_dist_p90_u": 548.9,
+      "spawn_dist_max_u": 633.1,
+      "rotation_time_walk_median_s": 7.01,
+      "rotation_time_bhop_median_s": 3.13,
+      "rotation_time_walk_p90_s": 10.66,
+      "rotation_time_bhop_p90_s": 4.77,
+      "objective_entities": {
+        "flag": 3,
+        "objective": 4,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 97.6,
+      "spawn_to_obj_walk_s": 1.89,
+      "spawn_to_obj_bhop_s": 0.85
+    },
+    {
+      "file": "17_bureau.json",
+      "name": "Bureau",
+      "modes": null,
+      "total_objects": 1438,
+      "solid_boxes": 515,
+      "cover_boxes_4_to_26u": 259,
+      "playable_bounds_xz": [
+        -377.0,
+        231.0,
+        -242.0,
+        404.0
+      ],
+      "playable_area_u2": 392768.0,
+      "solid_bounds_y": [
+        -28.0,
+        141.0
+      ],
+      "cover_density_eye_grid24": 0.3455,
+      "choke_cells_grid24": 22,
+      "open_cells_grid24": 377,
+      "spawn_count": 6,
+      "spawn_team_counts": {
+        "3": 2,
+        "0": 1,
+        "2": 2,
+        "1": 1
+      },
+      "sightline_count": 96,
+      "sightline_p10_u": 6.0,
+      "sightline_p25_u": 8.1,
+      "sightline_median_u": 14.1,
+      "sightline_p75_u": 39.8,
+      "sightline_p90_u": 149.9,
+      "sightline_close_lt160_frac": 0.938,
+      "sightline_mid_160_400_frac": 0.042,
+      "sightline_long_ge400_frac": 0.021,
+      "spawn_dist_min_u": 24.5,
+      "spawn_dist_median_u": 535.5,
+      "spawn_dist_p90_u": 686.5,
+      "spawn_dist_max_u": 701.6,
+      "rotation_time_walk_median_s": 10.4,
+      "rotation_time_bhop_median_s": 4.65,
+      "rotation_time_walk_p90_s": 13.33,
+      "rotation_time_bhop_p90_s": 5.96,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "dom_zone": 3,
+        "ai_spawner": 8
+      },
+      "spawn_to_obj_median_u": 65.0,
+      "spawn_to_obj_walk_s": 1.26,
+      "spawn_to_obj_bhop_s": 0.56
+    },
+    {
+      "file": "18_tortuga.json",
+      "name": "Tortuga",
+      "modes": [
+        0,
+        1
+      ],
+      "total_objects": 1809,
+      "solid_boxes": 535,
+      "cover_boxes_4_to_26u": 195,
+      "playable_bounds_xz": [
+        -1867.0,
+        1215.5,
+        -1404.5,
+        1639.0
+      ],
+      "playable_area_u2": 9381588.8,
+      "solid_bounds_y": [
+        -372.0,
+        342.0
+      ],
+      "cover_density_eye_grid24": 0.0347,
+      "choke_cells_grid24": 4,
+      "open_cells_grid24": 556,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "3": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 51.4,
+      "sightline_p25_u": 62.2,
+      "sightline_median_u": 75.7,
+      "sightline_p75_u": 82.6,
+      "sightline_p90_u": 93.6,
+      "sightline_close_lt160_frac": 0.938,
+      "sightline_mid_160_400_frac": 0.0,
+      "sightline_long_ge400_frac": 0.062,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "ai_spawner": 11,
+        "weapon_pickup": 10,
+        "score_zone": 1
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "19_tropicano.json",
+      "name": "Tropicano",
+      "modes": null,
+      "total_objects": 1511,
+      "solid_boxes": 272,
+      "cover_boxes_4_to_26u": 141,
+      "playable_bounds_xz": [
+        -298.0,
+        387.0,
+        -307.0,
+        324.0
+      ],
+      "playable_area_u2": 432235.0,
+      "solid_bounds_y": [
+        -10.0,
+        178.0
+      ],
+      "cover_density_eye_grid24": 0.3906,
+      "choke_cells_grid24": 10,
+      "open_cells_grid24": 351,
+      "spawn_count": 7,
+      "spawn_team_counts": {
+        "3": 3,
+        "0": 1,
+        "1": 3
+      },
+      "sightline_count": 112,
+      "sightline_p10_u": 9.5,
+      "sightline_p25_u": 11.7,
+      "sightline_median_u": 18.2,
+      "sightline_p75_u": 29.5,
+      "sightline_p90_u": 87.3,
+      "sightline_close_lt160_frac": 0.982,
+      "sightline_mid_160_400_frac": 0.018,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 181.9,
+      "spawn_dist_median_u": 388.2,
+      "spawn_dist_p90_u": 621.9,
+      "spawn_dist_max_u": 655.5,
+      "rotation_time_walk_median_s": 7.54,
+      "rotation_time_bhop_median_s": 3.37,
+      "rotation_time_walk_p90_s": 12.08,
+      "rotation_time_bhop_p90_s": 5.4,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 160.1,
+      "spawn_to_obj_walk_s": 3.11,
+      "spawn_to_obj_bhop_s": 1.39
+    },
+    {
+      "file": "20_krunk_plaza.json",
+      "name": "Krunk_Plaza",
+      "modes": null,
+      "total_objects": 2531,
+      "solid_boxes": 1320,
+      "cover_boxes_4_to_26u": 689,
+      "playable_bounds_xz": [
+        -2861.5,
+        1024.5,
+        -2497.5,
+        1783.8
+      ],
+      "playable_area_u2": 16636937.5,
+      "solid_bounds_y": [
+        -353.0,
+        1134.0
+      ],
+      "cover_density_eye_grid24": 0.0295,
+      "choke_cells_grid24": 3,
+      "open_cells_grid24": 559,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 208.2,
+      "sightline_p25_u": 216.9,
+      "sightline_median_u": 286.5,
+      "sightline_p75_u": 365.6,
+      "sightline_p90_u": 456.4,
+      "sightline_close_lt160_frac": 0.062,
+      "sightline_mid_160_400_frac": 0.75,
+      "sightline_long_ge400_frac": 0.188,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "score_zone": 15,
+        "checkpoint": 1
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "21_arena.json",
+      "name": "Arena",
+      "modes": null,
+      "total_objects": 1472,
+      "solid_boxes": 249,
+      "cover_boxes_4_to_26u": 97,
+      "playable_bounds_xz": [
+        -466.0,
+        374.0,
+        -503.5,
+        565.5
+      ],
+      "playable_area_u2": 897960.0,
+      "solid_bounds_y": [
+        306.0,
+        504.0
+      ],
+      "cover_density_eye_grid24": 0.408,
+      "choke_cells_grid24": 11,
+      "open_cells_grid24": 341,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "1": 3,
+        "3": 4,
+        "2": 1,
+        "0": 1
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 6.4,
+      "sightline_p25_u": 8.7,
+      "sightline_median_u": 17.6,
+      "sightline_p75_u": 113.7,
+      "sightline_p90_u": 190.6,
+      "sightline_close_lt160_frac": 0.854,
+      "sightline_mid_160_400_frac": 0.083,
+      "sightline_long_ge400_frac": 0.062,
+      "spawn_dist_min_u": 131.7,
+      "spawn_dist_median_u": 675.9,
+      "spawn_dist_p90_u": 964.7,
+      "spawn_dist_max_u": 1148.8,
+      "rotation_time_walk_median_s": 13.12,
+      "rotation_time_bhop_median_s": 5.87,
+      "rotation_time_walk_p90_s": 18.73,
+      "rotation_time_bhop_p90_s": 8.37,
+      "objective_entities": {},
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "22_habitat.json",
+      "name": "Habitat",
+      "modes": null,
+      "total_objects": 1374,
+      "solid_boxes": 288,
+      "cover_boxes_4_to_26u": 131,
+      "playable_bounds_xz": [
+        -229.0,
+        435.0,
+        -305.0,
+        361.0
+      ],
+      "playable_area_u2": 442224.0,
+      "solid_bounds_y": [
+        -4.0,
+        200.0
+      ],
+      "cover_density_eye_grid24": 0.4653,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 308,
+      "spawn_count": 8,
+      "spawn_team_counts": {
+        "1": 2,
+        "2": 2,
+        "3": 2,
+        "0": 2
+      },
+      "sightline_count": 128,
+      "sightline_p10_u": 8.5,
+      "sightline_p25_u": 15.2,
+      "sightline_median_u": 36.8,
+      "sightline_p75_u": 79.8,
+      "sightline_p90_u": 123.9,
+      "sightline_close_lt160_frac": 0.953,
+      "sightline_mid_160_400_frac": 0.039,
+      "sightline_long_ge400_frac": 0.008,
+      "spawn_dist_min_u": 58.6,
+      "spawn_dist_median_u": 388.4,
+      "spawn_dist_p90_u": 545.6,
+      "spawn_dist_max_u": 668.2,
+      "rotation_time_walk_median_s": 7.54,
+      "rotation_time_bhop_median_s": 3.37,
+      "rotation_time_walk_p90_s": 10.59,
+      "rotation_time_bhop_p90_s": 4.74,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 78.9,
+      "spawn_to_obj_walk_s": 1.53,
+      "spawn_to_obj_bhop_s": 0.69
+    },
+    {
+      "file": "23_atomic.json",
+      "name": "Atomic",
+      "modes": null,
+      "total_objects": 1252,
+      "solid_boxes": 242,
+      "cover_boxes_4_to_26u": 92,
+      "playable_bounds_xz": [
+        -272.0,
+        233.0,
+        -74.0,
+        523.0
+      ],
+      "playable_area_u2": 301485.0,
+      "solid_bounds_y": [
+        21.0,
+        218.0
+      ],
+      "cover_density_eye_grid24": 0.3872,
+      "choke_cells_grid24": 6,
+      "open_cells_grid24": 353,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "2": 2,
+        "0": 3,
+        "1": 4
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 5.1,
+      "sightline_p25_u": 6.2,
+      "sightline_median_u": 32.8,
+      "sightline_p75_u": 57.0,
+      "sightline_p90_u": 97.2,
+      "sightline_close_lt160_frac": 0.944,
+      "sightline_mid_160_400_frac": 0.056,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 76.8,
+      "spawn_dist_median_u": 347.9,
+      "spawn_dist_p90_u": 518.6,
+      "spawn_dist_max_u": 552.0,
+      "rotation_time_walk_median_s": 6.76,
+      "rotation_time_bhop_median_s": 3.02,
+      "rotation_time_walk_p90_s": 10.07,
+      "rotation_time_bhop_p90_s": 4.5,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 42.0,
+      "spawn_to_obj_walk_s": 0.81,
+      "spawn_to_obj_bhop_s": 0.36
+    },
+    {
+      "file": "24_old_burg.json",
+      "name": "Old_Burg",
+      "modes": [
+        0
+      ],
+      "total_objects": 451,
+      "solid_boxes": 195,
+      "cover_boxes_4_to_26u": 92,
+      "playable_bounds_xz": [
+        -341.0,
+        364.0,
+        -393.0,
+        259.0
+      ],
+      "playable_area_u2": 459660.0,
+      "solid_bounds_y": [
+        -11.0,
+        187.0
+      ],
+      "cover_density_eye_grid24": 0.4722,
+      "choke_cells_grid24": 32,
+      "open_cells_grid24": 304,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "0": 4,
+        "2": 4,
+        "3": 1
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 18.4,
+      "sightline_p25_u": 21.5,
+      "sightline_median_u": 26.9,
+      "sightline_p75_u": 44.7,
+      "sightline_p90_u": 75.7,
+      "sightline_close_lt160_frac": 0.972,
+      "sightline_mid_160_400_frac": 0.028,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 104.4,
+      "spawn_dist_median_u": 472.8,
+      "spawn_dist_p90_u": 657.6,
+      "spawn_dist_max_u": 709.8,
+      "rotation_time_walk_median_s": 9.18,
+      "rotation_time_bhop_median_s": 4.1,
+      "rotation_time_walk_p90_s": 12.77,
+      "rotation_time_bhop_p90_s": 5.71,
+      "objective_entities": {},
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "25_throwback.json",
+      "name": "Throwback",
+      "modes": [
+        0,
+        1
+      ],
+      "total_objects": 329,
+      "solid_boxes": 210,
+      "cover_boxes_4_to_26u": 145,
+      "playable_bounds_xz": [
+        -269.0,
+        273.0,
+        -260.0,
+        255.0
+      ],
+      "playable_area_u2": 279130.0,
+      "solid_bounds_y": [
+        0.0,
+        172.0
+      ],
+      "cover_density_eye_grid24": 0.2222,
+      "choke_cells_grid24": 5,
+      "open_cells_grid24": 448,
+      "spawn_count": 7,
+      "spawn_team_counts": {
+        "3": 1,
+        "2": 2,
+        "1": 1,
+        "0": 3
+      },
+      "sightline_count": 112,
+      "sightline_p10_u": 6.0,
+      "sightline_p25_u": 9.6,
+      "sightline_median_u": 25.7,
+      "sightline_p75_u": 39.2,
+      "sightline_p90_u": 76.7,
+      "sightline_close_lt160_frac": 0.964,
+      "sightline_mid_160_400_frac": 0.036,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 81.0,
+      "spawn_dist_median_u": 316.0,
+      "spawn_dist_p90_u": 424.2,
+      "spawn_dist_max_u": 538.5,
+      "rotation_time_walk_median_s": 6.14,
+      "rotation_time_bhop_median_s": 2.74,
+      "rotation_time_walk_p90_s": 8.24,
+      "rotation_time_bhop_p90_s": 3.68,
+      "objective_entities": {},
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "26_stockade.json",
+      "name": "Stockade",
+      "modes": [
+        0
+      ],
+      "total_objects": 436,
+      "solid_boxes": 252,
+      "cover_boxes_4_to_26u": 139,
+      "playable_bounds_xz": [
+        -246.0,
+        323.0,
+        -278.0,
+        289.0
+      ],
+      "playable_area_u2": 322623.0,
+      "solid_bounds_y": [
+        -1.0,
+        180.0
+      ],
+      "cover_density_eye_grid24": 0.4375,
+      "choke_cells_grid24": 15,
+      "open_cells_grid24": 324,
+      "spawn_count": 7,
+      "spawn_team_counts": {
+        "0": 3,
+        "1": 2,
+        "2": 2
+      },
+      "sightline_count": 112,
+      "sightline_p10_u": 17.3,
+      "sightline_p25_u": 21.0,
+      "sightline_median_u": 28.3,
+      "sightline_p75_u": 48.0,
+      "sightline_p90_u": 79.8,
+      "sightline_close_lt160_frac": 0.982,
+      "sightline_mid_160_400_frac": 0.018,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 108.0,
+      "spawn_dist_median_u": 353.5,
+      "spawn_dist_p90_u": 541.3,
+      "spawn_dist_max_u": 619.3,
+      "rotation_time_walk_median_s": 6.86,
+      "rotation_time_bhop_median_s": 3.07,
+      "rotation_time_walk_p90_s": 10.51,
+      "rotation_time_bhop_p90_s": 4.7,
+      "objective_entities": {},
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "27_facility.json",
+      "name": "Facility",
+      "modes": null,
+      "total_objects": 1784,
+      "solid_boxes": 292,
+      "cover_boxes_4_to_26u": 157,
+      "playable_bounds_xz": [
+        -778.0,
+        683.0,
+        -786.0,
+        558.0
+      ],
+      "playable_area_u2": 1963584.0,
+      "solid_bounds_y": [
+        -50.0,
+        134.0
+      ],
+      "cover_density_eye_grid24": 0.1476,
+      "choke_cells_grid24": 7,
+      "open_cells_grid24": 491,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 55.2,
+      "sightline_p25_u": 70.6,
+      "sightline_median_u": 166.7,
+      "sightline_p75_u": 256.1,
+      "sightline_p90_u": 357.4,
+      "sightline_close_lt160_frac": 0.5,
+      "sightline_mid_160_400_frac": 0.438,
+      "sightline_long_ge400_frac": 0.062,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "ai_spawner": 1,
+        "weapon_pickup": 8
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "28_clockwork.json",
+      "name": "Clockwork",
+      "modes": null,
+      "total_objects": 1324,
+      "solid_boxes": 311,
+      "cover_boxes_4_to_26u": 153,
+      "playable_bounds_xz": [
+        -312.0,
+        370.0,
+        -387.0,
+        225.0
+      ],
+      "playable_area_u2": 417384.0,
+      "solid_bounds_y": [
+        -59.0,
+        547.0
+      ],
+      "cover_density_eye_grid24": 0.526,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 273,
+      "spawn_count": 11,
+      "spawn_team_counts": {
+        "2": 4,
+        "3": 1,
+        "1": 3,
+        "0": 3
+      },
+      "sightline_count": 176,
+      "sightline_p10_u": 4.0,
+      "sightline_p25_u": 5.5,
+      "sightline_median_u": 12.4,
+      "sightline_p75_u": 56.8,
+      "sightline_p90_u": 121.0,
+      "sightline_close_lt160_frac": 0.932,
+      "sightline_mid_160_400_frac": 0.068,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 35.9,
+      "spawn_dist_median_u": 361.4,
+      "spawn_dist_p90_u": 586.0,
+      "spawn_dist_max_u": 629.2,
+      "rotation_time_walk_median_s": 7.02,
+      "rotation_time_bhop_median_s": 3.14,
+      "rotation_time_walk_p90_s": 11.38,
+      "rotation_time_bhop_p90_s": 5.09,
+      "objective_entities": {
+        "objective": 4
+      },
+      "spawn_to_obj_median_u": 110.5,
+      "spawn_to_obj_walk_s": 2.15,
+      "spawn_to_obj_bhop_s": 0.96
+    },
+    {
+      "file": "29_laboratory.json",
+      "name": "Laboratory",
+      "modes": null,
+      "total_objects": 1297,
+      "solid_boxes": 477,
+      "cover_boxes_4_to_26u": 206,
+      "playable_bounds_xz": [
+        -5000.0,
+        5000.0,
+        -5000.0,
+        5000.0
+      ],
+      "playable_area_u2": 100000000.0,
+      "solid_bounds_y": [
+        1.0,
+        1284.5
+      ],
+      "cover_density_eye_grid24": 0.0017,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 575,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 60.0,
+      "sightline_p25_u": 64.9,
+      "sightline_median_u": 75.0,
+      "sightline_p75_u": 91.7,
+      "sightline_p90_u": 171.4,
+      "sightline_close_lt160_frac": 0.875,
+      "sightline_mid_160_400_frac": 0.125,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "weapon_pickup": 17,
+        "ai_spawner": 25,
+        "score_zone": 1
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "30_shipyard.json",
+      "name": "Shipyard",
+      "modes": null,
+      "total_objects": 958,
+      "solid_boxes": 99,
+      "cover_boxes_4_to_26u": 77,
+      "playable_bounds_xz": [
+        -217.0,
+        133.0,
+        -87.0,
+        239.0
+      ],
+      "playable_area_u2": 114100.0,
+      "solid_bounds_y": [
+        -10.0,
+        54.0
+      ],
+      "cover_density_eye_grid24": 0.0538,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 545,
+      "spawn_count": 18,
+      "spawn_team_counts": {
+        "2": 8,
+        "0": 4,
+        "3": 4,
+        "1": 2
+      },
+      "sightline_count": 288,
+      "sightline_p10_u": 10.0,
+      "sightline_p25_u": 12.7,
+      "sightline_median_u": 49.7,
+      "sightline_p75_u": 190.5,
+      "sightline_p90_u": 1000.0,
+      "sightline_close_lt160_frac": 0.663,
+      "sightline_mid_160_400_frac": 0.191,
+      "sightline_long_ge400_frac": 0.146,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 167.8,
+      "spawn_dist_p90_u": 268.9,
+      "spawn_dist_max_u": 338.9,
+      "rotation_time_walk_median_s": 3.26,
+      "rotation_time_bhop_median_s": 1.46,
+      "rotation_time_walk_p90_s": 5.22,
+      "rotation_time_bhop_p90_s": 2.33,
+      "objective_entities": {
+        "objective": 4,
+        "bomb_site": 2,
+        "weapon_pickup": 1,
+        "dom_zone": 1
+      },
+      "spawn_to_obj_median_u": 62.6,
+      "spawn_to_obj_walk_s": 1.22,
+      "spawn_to_obj_bhop_s": 0.54
+    },
+    {
+      "file": "31_soul_sanctum.json",
+      "name": "Soul Sanctum",
+      "modes": null,
+      "total_objects": 1416,
+      "solid_boxes": 553,
+      "cover_boxes_4_to_26u": 216,
+      "playable_bounds_xz": [
+        -237.0,
+        827.0,
+        -513.0,
+        304.0
+      ],
+      "playable_area_u2": 869288.0,
+      "solid_bounds_y": [
+        -569.0,
+        367.0
+      ],
+      "cover_density_eye_grid24": 0.1649,
+      "choke_cells_grid24": 7,
+      "open_cells_grid24": 481,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 91.0,
+      "sightline_p25_u": 95.3,
+      "sightline_median_u": 102.8,
+      "sightline_p75_u": 116.0,
+      "sightline_p90_u": 120.9,
+      "sightline_close_lt160_frac": 0.938,
+      "sightline_mid_160_400_frac": 0.0,
+      "sightline_long_ge400_frac": 0.062,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "ai_spawner": 20,
+        "weapon_pickup": 27,
+        "score_zone": 1
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "32_bazaar.json",
+      "name": "Bazaar",
+      "modes": null,
+      "total_objects": 1581,
+      "solid_boxes": 868,
+      "cover_boxes_4_to_26u": 317,
+      "playable_bounds_xz": [
+        -668.0,
+        417.0,
+        -221.0,
+        200.0
+      ],
+      "playable_area_u2": 456785.0,
+      "solid_bounds_y": [
+        -100.0,
+        354.0
+      ],
+      "cover_density_eye_grid24": 0.4132,
+      "choke_cells_grid24": 34,
+      "open_cells_grid24": 338,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "3": 2,
+        "2": 3,
+        "0": 3,
+        "1": 2
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 12.9,
+      "sightline_p25_u": 15.9,
+      "sightline_median_u": 27.0,
+      "sightline_p75_u": 45.9,
+      "sightline_p90_u": 113.8,
+      "sightline_close_lt160_frac": 0.944,
+      "sightline_mid_160_400_frac": 0.056,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 153.4,
+      "spawn_dist_median_u": 491.4,
+      "spawn_dist_p90_u": 961.1,
+      "spawn_dist_max_u": 1021.0,
+      "rotation_time_walk_median_s": 9.54,
+      "rotation_time_bhop_median_s": 4.27,
+      "rotation_time_walk_p90_s": 18.66,
+      "rotation_time_bhop_p90_s": 8.34,
+      "objective_entities": {
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 205.5,
+      "spawn_to_obj_walk_s": 3.99,
+      "spawn_to_obj_bhop_s": 1.78
+    },
+    {
+      "file": "33_erupt.json",
+      "name": "Erupt",
+      "modes": null,
+      "total_objects": 1345,
+      "solid_boxes": 472,
+      "cover_boxes_4_to_26u": 205,
+      "playable_bounds_xz": [
+        -380.0,
+        257.0,
+        -370.0,
+        311.0
+      ],
+      "playable_area_u2": 433797.0,
+      "solid_bounds_y": [
+        -15.0,
+        180.0
+      ],
+      "cover_density_eye_grid24": 0.4583,
+      "choke_cells_grid24": 5,
+      "open_cells_grid24": 312,
+      "spawn_count": 8,
+      "spawn_team_counts": {
+        "2": 2,
+        "3": 3,
+        "1": 2,
+        "0": 1
+      },
+      "sightline_count": 128,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 7.1,
+      "sightline_median_u": 14.0,
+      "sightline_p75_u": 56.9,
+      "sightline_p90_u": 105.3,
+      "sightline_close_lt160_frac": 0.984,
+      "sightline_mid_160_400_frac": 0.016,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 103.1,
+      "spawn_dist_median_u": 402.5,
+      "spawn_dist_p90_u": 606.4,
+      "spawn_dist_max_u": 716.4,
+      "rotation_time_walk_median_s": 7.82,
+      "rotation_time_bhop_median_s": 3.49,
+      "rotation_time_walk_p90_s": 11.77,
+      "rotation_time_bhop_p90_s": 5.26,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 87.0,
+      "spawn_to_obj_walk_s": 1.69,
+      "spawn_to_obj_bhop_s": 0.75
+    },
+    {
+      "file": "34_hq.json",
+      "name": "HQ",
+      "modes": null,
+      "total_objects": 1465,
+      "solid_boxes": 349,
+      "cover_boxes_4_to_26u": 171,
+      "playable_bounds_xz": [
+        -432.0,
+        188.0,
+        -222.0,
+        300.0
+      ],
+      "playable_area_u2": 323640.0,
+      "solid_bounds_y": [
+        -98.0,
+        177.0
+      ],
+      "cover_density_eye_grid24": 0.5347,
+      "choke_cells_grid24": 5,
+      "open_cells_grid24": 268,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "2": 4,
+        "0": 4,
+        "3": 2
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 4.9,
+      "sightline_p25_u": 6.3,
+      "sightline_median_u": 22.0,
+      "sightline_p75_u": 63.9,
+      "sightline_p90_u": 133.8,
+      "sightline_close_lt160_frac": 0.931,
+      "sightline_mid_160_400_frac": 0.069,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 104.0,
+      "spawn_dist_median_u": 328.8,
+      "spawn_dist_p90_u": 494.9,
+      "spawn_dist_max_u": 676.9,
+      "rotation_time_walk_median_s": 6.38,
+      "rotation_time_bhop_median_s": 2.85,
+      "rotation_time_walk_p90_s": 9.61,
+      "rotation_time_bhop_p90_s": 4.3,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3
+      },
+      "spawn_to_obj_median_u": 89.8,
+      "spawn_to_obj_walk_s": 1.74,
+      "spawn_to_obj_bhop_s": 0.78
+    },
+    {
+      "file": "35_khepri.json",
+      "name": "Khepri",
+      "modes": null,
+      "total_objects": 2260,
+      "solid_boxes": 801,
+      "cover_boxes_4_to_26u": 190,
+      "playable_bounds_xz": [
+        -1305.0,
+        16965.0,
+        -1067.5,
+        12649.0
+      ],
+      "playable_area_u2": 250600455.0,
+      "solid_bounds_y": [
+        -1047.0,
+        9981.1
+      ],
+      "cover_density_eye_grid24": 0.0,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 576,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 53.0,
+      "sightline_p25_u": 1000.0,
+      "sightline_median_u": 1000.0,
+      "sightline_p75_u": 1000.0,
+      "sightline_p90_u": 1000.0,
+      "sightline_close_lt160_frac": 0.188,
+      "sightline_mid_160_400_frac": 0.0,
+      "sightline_long_ge400_frac": 0.812,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "weapon_pickup": 14,
+        "ai_spawner": 16
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "36_lush.json",
+      "name": "Lush",
+      "modes": null,
+      "total_objects": 1201,
+      "solid_boxes": 364,
+      "cover_boxes_4_to_26u": 179,
+      "playable_bounds_xz": [
+        -203.0,
+        297.0,
+        -239.0,
+        401.0
+      ],
+      "playable_area_u2": 320000.0,
+      "solid_bounds_y": [
+        -18.0,
+        146.0
+      ],
+      "cover_density_eye_grid24": 0.4722,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 304,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "2": 3,
+        "0": 2,
+        "1": 1,
+        "3": 4
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 4.9,
+      "sightline_p25_u": 6.4,
+      "sightline_median_u": 15.6,
+      "sightline_p75_u": 68.2,
+      "sightline_p90_u": 94.3,
+      "sightline_close_lt160_frac": 0.981,
+      "sightline_mid_160_400_frac": 0.019,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 35.5,
+      "spawn_dist_median_u": 336.2,
+      "spawn_dist_p90_u": 545.9,
+      "spawn_dist_max_u": 606.8,
+      "rotation_time_walk_median_s": 6.53,
+      "rotation_time_bhop_median_s": 2.92,
+      "rotation_time_walk_p90_s": 10.6,
+      "rotation_time_bhop_p90_s": 4.74,
+      "objective_entities": {
+        "objective": 4,
+        "dom_zone": 3,
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 53.4,
+      "spawn_to_obj_walk_s": 1.04,
+      "spawn_to_obj_bhop_s": 0.46
+    },
+    {
+      "file": "37_vivo.json",
+      "name": "Vivo",
+      "modes": null,
+      "total_objects": 1558,
+      "solid_boxes": 311,
+      "cover_boxes_4_to_26u": 179,
+      "playable_bounds_xz": [
+        -349.0,
+        280.0,
+        -287.0,
+        264.0
+      ],
+      "playable_area_u2": 346579.0,
+      "solid_bounds_y": [
+        -64.0,
+        448.0
+      ],
+      "cover_density_eye_grid24": 0.3958,
+      "choke_cells_grid24": 7,
+      "open_cells_grid24": 348,
+      "spawn_count": 13,
+      "spawn_team_counts": {
+        "2": 4,
+        "0": 3,
+        "1": 4,
+        "3": 2
+      },
+      "sightline_count": 208,
+      "sightline_p10_u": 7.9,
+      "sightline_p25_u": 13.0,
+      "sightline_median_u": 19.1,
+      "sightline_p75_u": 73.7,
+      "sightline_p90_u": 150.1,
+      "sightline_close_lt160_frac": 0.909,
+      "sightline_mid_160_400_frac": 0.058,
+      "sightline_long_ge400_frac": 0.034,
+      "spawn_dist_min_u": 42.6,
+      "spawn_dist_median_u": 314.7,
+      "spawn_dist_p90_u": 533.6,
+      "spawn_dist_max_u": 629.8,
+      "rotation_time_walk_median_s": 6.11,
+      "rotation_time_bhop_median_s": 2.73,
+      "rotation_time_walk_p90_s": 10.36,
+      "rotation_time_bhop_p90_s": 4.63,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 77.0,
+      "spawn_to_obj_walk_s": 1.49,
+      "spawn_to_obj_bhop_s": 0.67
+    },
+    {
+      "file": "38_slide_moonlight.json",
+      "name": "slide_moonlight",
+      "modes": null,
+      "total_objects": 1068,
+      "solid_boxes": 691,
+      "cover_boxes_4_to_26u": 160,
+      "playable_bounds_xz": [
+        -10802.0,
+        -1143.5,
+        -7323.5,
+        -3129.5
+      ],
+      "playable_area_u2": 40507749.0,
+      "solid_bounds_y": [
+        -839.0,
+        281.0
+      ],
+      "cover_density_eye_grid24": 0.0625,
+      "choke_cells_grid24": 1,
+      "open_cells_grid24": 540,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "3": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 42.8,
+      "sightline_p25_u": 54.2,
+      "sightline_median_u": 75.2,
+      "sightline_p75_u": 94.3,
+      "sightline_p90_u": 108.8,
+      "sightline_close_lt160_frac": 1.0,
+      "sightline_mid_160_400_frac": 0.0,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "score_zone": 21,
+        "checkpoint": 23
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "39_eterno_simulator.json",
+      "name": "Eterno Simulator",
+      "modes": null,
+      "total_objects": 1324,
+      "solid_boxes": 249,
+      "cover_boxes_4_to_26u": 148,
+      "playable_bounds_xz": [
+        -350.5,
+        386.8,
+        -312.5,
+        373.5
+      ],
+      "playable_area_u2": 505753.5,
+      "solid_bounds_y": [
+        -192.0,
+        160.0
+      ],
+      "cover_density_eye_grid24": 0.2344,
+      "choke_cells_grid24": 14,
+      "open_cells_grid24": 441,
+      "spawn_count": 9,
+      "spawn_team_counts": {
+        "0": 4,
+        "3": 3,
+        "1": 1,
+        "2": 1
+      },
+      "sightline_count": 144,
+      "sightline_p10_u": 6.5,
+      "sightline_p25_u": 9.2,
+      "sightline_median_u": 42.1,
+      "sightline_p75_u": 95.5,
+      "sightline_p90_u": 151.5,
+      "sightline_close_lt160_frac": 0.903,
+      "sightline_mid_160_400_frac": 0.097,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 10.0,
+      "spawn_dist_median_u": 501.8,
+      "spawn_dist_p90_u": 663.2,
+      "spawn_dist_max_u": 699.7,
+      "rotation_time_walk_median_s": 9.74,
+      "rotation_time_bhop_median_s": 4.36,
+      "rotation_time_walk_p90_s": 12.88,
+      "rotation_time_bhop_p90_s": 5.76,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 3,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 51.7,
+      "spawn_to_obj_walk_s": 1.0,
+      "spawn_to_obj_bhop_s": 0.45
+    },
+    {
+      "file": "40_stalk_factory.json",
+      "name": "Factory",
+      "modes": null,
+      "total_objects": 940,
+      "solid_boxes": 397,
+      "cover_boxes_4_to_26u": 198,
+      "playable_bounds_xz": [
+        -453.0,
+        307.0,
+        -348.0,
+        180.0
+      ],
+      "playable_area_u2": 401280.0,
+      "solid_bounds_y": [
+        -30.0,
+        104.0
+      ],
+      "cover_density_eye_grid24": 0.184,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 470,
+      "spawn_count": 13,
+      "spawn_team_counts": {
+        "2": 8,
+        "1": 2,
+        "0": 2,
+        "3": 1
+      },
+      "sightline_count": 208,
+      "sightline_p10_u": 6.5,
+      "sightline_p25_u": 8.4,
+      "sightline_median_u": 14.1,
+      "sightline_p75_u": 42.0,
+      "sightline_p90_u": 109.8,
+      "sightline_close_lt160_frac": 0.942,
+      "sightline_mid_160_400_frac": 0.038,
+      "sightline_long_ge400_frac": 0.019,
+      "spawn_dist_min_u": 38.8,
+      "spawn_dist_median_u": 315.2,
+      "spawn_dist_p90_u": 557.3,
+      "spawn_dist_max_u": 752.2,
+      "rotation_time_walk_median_s": 6.12,
+      "rotation_time_bhop_median_s": 2.74,
+      "rotation_time_walk_p90_s": 10.82,
+      "rotation_time_bhop_p90_s": 4.84,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 134.7,
+      "spawn_to_obj_walk_s": 2.61,
+      "spawn_to_obj_bhop_s": 1.17
+    },
+    {
+      "file": "41_eterno_jump.json",
+      "name": "eterno_jump",
+      "modes": null,
+      "total_objects": 2529,
+      "solid_boxes": 456,
+      "cover_boxes_4_to_26u": 115,
+      "playable_bounds_xz": [
+        -3618.2,
+        2845.0,
+        -177.2,
+        193.0
+      ],
+      "playable_area_u2": 2392957.4,
+      "solid_bounds_y": [
+        -681.5,
+        550.0
+      ],
+      "cover_density_eye_grid24": 0.0451,
+      "choke_cells_grid24": 10,
+      "open_cells_grid24": 550,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "0": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 61.9,
+      "sightline_p25_u": 68.1,
+      "sightline_median_u": 79.7,
+      "sightline_p75_u": 80.6,
+      "sightline_p90_u": 313.3,
+      "sightline_close_lt160_frac": 0.875,
+      "sightline_mid_160_400_frac": 0.0,
+      "sightline_long_ge400_frac": 0.125,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "score_zone": 10,
+        "checkpoint": 11
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "42_frontier.json",
+      "name": "Frontier",
+      "modes": null,
+      "total_objects": 1560,
+      "solid_boxes": 661,
+      "cover_boxes_4_to_26u": 392,
+      "playable_bounds_xz": [
+        -395.0,
+        276.0,
+        -264.0,
+        404.0
+      ],
+      "playable_area_u2": 448228.0,
+      "solid_bounds_y": [
+        144.0,
+        324.0
+      ],
+      "cover_density_eye_grid24": 0.3941,
+      "choke_cells_grid24": 13,
+      "open_cells_grid24": 349,
+      "spawn_count": 10,
+      "spawn_team_counts": {
+        "1": 4,
+        "3": 3,
+        "2": 3
+      },
+      "sightline_count": 160,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 6.9,
+      "sightline_median_u": 19.0,
+      "sightline_p75_u": 47.3,
+      "sightline_p90_u": 103.8,
+      "sightline_close_lt160_frac": 0.963,
+      "sightline_mid_160_400_frac": 0.031,
+      "sightline_long_ge400_frac": 0.006,
+      "spawn_dist_min_u": 57.3,
+      "spawn_dist_median_u": 444.1,
+      "spawn_dist_p90_u": 712.9,
+      "spawn_dist_max_u": 795.5,
+      "rotation_time_walk_median_s": 8.62,
+      "rotation_time_bhop_median_s": 3.85,
+      "rotation_time_walk_p90_s": 13.84,
+      "rotation_time_bhop_p90_s": 6.19,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2,
+        "dom_zone": 3
+      },
+      "spawn_to_obj_median_u": 54.6,
+      "spawn_to_obj_walk_s": 1.06,
+      "spawn_to_obj_bhop_s": 0.47
+    },
+    {
+      "file": "43_bastion.json",
+      "name": "Bastion",
+      "modes": null,
+      "total_objects": 2926,
+      "solid_boxes": 1161,
+      "cover_boxes_4_to_26u": 496,
+      "playable_bounds_xz": [
+        -2120.5,
+        30637.0,
+        -4026.0,
+        23339.5
+      ],
+      "playable_area_u2": 896425366.2,
+      "solid_bounds_y": [
+        -29.0,
+        2765.2
+      ],
+      "cover_density_eye_grid24": 0.0017,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 575,
+      "spawn_count": 1,
+      "spawn_team_counts": {
+        "2": 1
+      },
+      "sightline_count": 16,
+      "sightline_p10_u": 28.7,
+      "sightline_p25_u": 37.5,
+      "sightline_median_u": 81.5,
+      "sightline_p75_u": 102.0,
+      "sightline_p90_u": 208.6,
+      "sightline_close_lt160_frac": 0.812,
+      "sightline_mid_160_400_frac": 0.188,
+      "sightline_long_ge400_frac": 0.0,
+      "spawn_dist_min_u": 0.0,
+      "spawn_dist_median_u": 0.0,
+      "spawn_dist_p90_u": 0.0,
+      "spawn_dist_max_u": 0.0,
+      "rotation_time_walk_median_s": 0.0,
+      "rotation_time_bhop_median_s": 0.0,
+      "rotation_time_walk_p90_s": 0.0,
+      "rotation_time_bhop_p90_s": 0.0,
+      "objective_entities": {
+        "ai_spawner": 24,
+        "weapon_pickup": 22,
+        "score_zone": 1
+      },
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    },
+    {
+      "file": "44_piazza.json",
+      "name": "Piazza",
+      "modes": null,
+      "total_objects": 2028,
+      "solid_boxes": 411,
+      "cover_boxes_4_to_26u": 187,
+      "playable_bounds_xz": [
+        -128.0,
+        527.0,
+        -384.0,
+        130.0
+      ],
+      "playable_area_u2": 336670.0,
+      "solid_bounds_y": [
+        -7.0,
+        149.0
+      ],
+      "cover_density_eye_grid24": 0.3177,
+      "choke_cells_grid24": 5,
+      "open_cells_grid24": 393,
+      "spawn_count": 12,
+      "spawn_team_counts": {
+        "2": 4,
+        "1": 2,
+        "0": 2,
+        "3": 4
+      },
+      "sightline_count": 192,
+      "sightline_p10_u": 5.4,
+      "sightline_p25_u": 7.0,
+      "sightline_median_u": 9.9,
+      "sightline_p75_u": 49.7,
+      "sightline_p90_u": 115.8,
+      "sightline_close_lt160_frac": 0.953,
+      "sightline_mid_160_400_frac": 0.016,
+      "sightline_long_ge400_frac": 0.031,
+      "spawn_dist_min_u": 58.8,
+      "spawn_dist_median_u": 301.1,
+      "spawn_dist_p90_u": 512.6,
+      "spawn_dist_max_u": 591.2,
+      "rotation_time_walk_median_s": 5.85,
+      "rotation_time_bhop_median_s": 2.61,
+      "rotation_time_walk_p90_s": 9.95,
+      "rotation_time_bhop_p90_s": 4.45,
+      "objective_entities": {
+        "objective": 4,
+        "flag": 2
+      },
+      "spawn_to_obj_median_u": 129.1,
+      "spawn_to_obj_walk_s": 2.51,
+      "spawn_to_obj_bhop_s": 1.12
+    },
+    {
+      "file": "45_barnyard.json",
+      "name": "Barnyard",
+      "modes": null,
+      "total_objects": 1683,
+      "solid_boxes": 392,
+      "cover_boxes_4_to_26u": 187,
+      "playable_bounds_xz": [
+        152.0,
+        846.0,
+        -235.0,
+        338.0
+      ],
+      "playable_area_u2": 397662.0,
+      "solid_bounds_y": [
+        -24.0,
+        119.0
+      ],
+      "cover_density_eye_grid24": 0.224,
+      "choke_cells_grid24": 4,
+      "open_cells_grid24": 447,
+      "spawn_count": 6,
+      "spawn_team_counts": {
+        "0": 2,
+        "2": 2,
+        "1": 2
+      },
+      "sightline_count": 96,
+      "sightline_p10_u": 7.6,
+      "sightline_p25_u": 9.9,
+      "sightline_median_u": 20.8,
+      "sightline_p75_u": 45.3,
+      "sightline_p90_u": 117.2,
+      "sightline_close_lt160_frac": 0.917,
+      "sightline_mid_160_400_frac": 0.052,
+      "sightline_long_ge400_frac": 0.031,
+      "spawn_dist_min_u": 243.6,
+      "spawn_dist_median_u": 424.1,
+      "spawn_dist_p90_u": 636.8,
+      "spawn_dist_max_u": 688.5,
+      "rotation_time_walk_median_s": 8.23,
+      "rotation_time_bhop_median_s": 3.68,
+      "rotation_time_walk_p90_s": 12.36,
+      "rotation_time_bhop_p90_s": 5.53,
+      "objective_entities": {
+        "dom_zone": 3,
+        "flag": 2,
+        "objective": 4
+      },
+      "spawn_to_obj_median_u": 181.8,
+      "spawn_to_obj_walk_s": 3.53,
+      "spawn_to_obj_bhop_s": 1.58
+    },
+    {
+      "file": "46_candy_heist.json",
+      "name": "Candy Heist",
+      "modes": [
+        0
+      ],
+      "total_objects": 2811,
+      "solid_boxes": 738,
+      "cover_boxes_4_to_26u": 114,
+      "playable_bounds_xz": [
+        -69.0,
+        69.0,
+        -361.8,
+        -223.9
+      ],
+      "playable_area_u2": 19030.2,
+      "solid_bounds_y": [
+        -20.0,
+        157.0
+      ],
+      "cover_density_eye_grid24": 0.0625,
+      "choke_cells_grid24": 0,
+      "open_cells_grid24": 540,
+      "spawn_count": 8,
+      "spawn_team_counts": {
+        "0": 8
+      },
+      "sightline_count": 128,
+      "sightline_p10_u": 28.1,
+      "sightline_p25_u": 97.1,
+      "sightline_median_u": 159.0,
+      "sightline_p75_u": 245.8,
+      "sightline_p90_u": 363.8,
+      "sightline_close_lt160_frac": 0.508,
+      "sightline_mid_160_400_frac": 0.43,
+      "sightline_long_ge400_frac": 0.062,
+      "spawn_dist_min_u": 30.6,
+      "spawn_dist_median_u": 56.6,
+      "spawn_dist_p90_u": 80.0,
+      "spawn_dist_max_u": 80.1,
+      "rotation_time_walk_median_s": 1.1,
+      "rotation_time_bhop_median_s": 0.49,
+      "rotation_time_walk_p90_s": 1.55,
+      "rotation_time_bhop_p90_s": 0.69,
+      "objective_entities": {},
+      "spawn_to_obj_median_u": null,
+      "spawn_to_obj_walk_s": null,
+      "spawn_to_obj_bhop_s": null
+    }
+  ],
+  "modes": [
+    {
+      "mode_id": 0,
+      "mode_key": "ffa",
+      "name": "Free for All",
+      "family": "deathmatch_core",
+      "sim_tier": "full",
+      "harness_ready": true,
+      "missing_mechanics": [],
+      "in_live_rotation": true,
+      "official_map_count": 35,
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 1,
+      "mode_key": "tdm",
+      "name": "Team Deathmatch",
+      "family": "deathmatch_core",
+      "sim_tier": "full",
+      "harness_ready": true,
+      "missing_mechanics": [],
+      "in_live_rotation": false,
+      "official_map_count": 19,
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "lostworld"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "07_lostworld.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.416,
+        "mean_sightline_median_u": 26.217,
+        "mean_sightline_p90_u": 128.3,
+        "mean_close_lt160_frac": 0.935,
+        "mean_choke_cells_grid24": 10.667,
+        "mean_rotation_walk_s": 6.733,
+        "mean_rotation_bhop_s": 3.01,
+        "mean_spawn_to_obj_walk_s": 1.367,
+        "mean_spawn_to_obj_bhop_s": 0.612
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 2,
+      "mode_key": "point",
+      "name": "Hardpoint",
+      "family": "zone_king_hardpoint",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "60s_hill_rotation_timer",
+        "contested_hill_lock"
+      ],
+      "in_live_rotation": true,
+      "official_map_count": 25,
+      "training_wave": 2,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "05_shipment.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.424,
+        "mean_sightline_median_u": 24.55,
+        "mean_sightline_p90_u": 118.367,
+        "mean_close_lt160_frac": 0.945,
+        "mean_choke_cells_grid24": 10.667,
+        "mean_rotation_walk_s": 7.235,
+        "mean_rotation_bhop_s": 3.233,
+        "mean_spawn_to_obj_walk_s": 1.478,
+        "mean_spawn_to_obj_bhop_s": 0.663
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 3,
+      "mode_key": "ctf",
+      "name": "Capture the Flag",
+      "family": "flag_carry",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "flag_entities",
+        "flag_carry_drop_return",
+        "flag_capture_zone"
+      ],
+      "in_live_rotation": true,
+      "official_map_count": 16,
+      "training_wave": 2,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "littletown",
+        "citadel",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "undergrowth",
+        "industry",
+        "lumber"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "01_littletown.json",
+          "08_citadel.json",
+          "10_kanji.json",
+          "04_undergrowth.json",
+          "11_industry.json",
+          "12_lumber.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.365,
+        "mean_sightline_median_u": 27.0,
+        "mean_sightline_p90_u": 263.617,
+        "mean_close_lt160_frac": 0.903,
+        "mean_choke_cells_grid24": 10.167,
+        "mean_rotation_walk_s": 7.025,
+        "mean_rotation_bhop_s": 3.14,
+        "mean_spawn_to_obj_walk_s": 1.517,
+        "mean_spawn_to_obj_bhop_s": 0.678
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": true,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 4,
+      "mode_key": "bhop",
+      "name": "Parkour",
+      "family": "movement_speedrun",
+      "sim_tier": "partial",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "checkpoint_triggers",
+        "own_time_speedrun_clock",
+        "reset_key"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 1,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "eterno_jump"
+      ],
+      "heldout_maps": [
+        "eterno_jump"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 1,
+        "maps": [
+          "41_eterno_jump.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.045,
+        "mean_sightline_median_u": 79.7,
+        "mean_sightline_p90_u": 313.3,
+        "mean_close_lt160_frac": 0.875,
+        "mean_choke_cells_grid24": 10.0,
+        "mean_rotation_walk_s": 0.0,
+        "mean_rotation_bhop_s": 0.0,
+        "mean_spawn_to_obj_walk_s": null,
+        "mean_spawn_to_obj_bhop_s": null
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 5,
+      "mode_key": "hide",
+      "name": "Hide & Seek",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "wait_timers_seeker_lock",
+        "touch_conversion",
+        "no_weapons_runner"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 6,
+      "mode_key": "infect",
+      "name": "Infected",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "wait_timer_infect",
+        "team_conversion_on_kill",
+        "infected_class_speed"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 7,
+      "mode_key": "race",
+      "name": "Race",
+      "family": "movement_speedrun",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "score_zone_finish_line",
+        "wait_timer_unlock",
+        "race_clock_sort"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 0.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 8,
+      "mode_key": "lms",
+      "name": "Last Man Standing",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "lives_1_elimination",
+        "no_regen",
+        "wait_timer_12s"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 300.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 9,
+      "mode_key": "simon",
+      "name": "Simon Says",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "simon_role_selection",
+        "social_commands"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 6,
+      "train_episodes_target": 0,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 10,
+      "mode_key": "gun",
+      "name": "Gun Game",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "21_weapon_tier_progression",
+        "melee_setback",
+        "keep_loadout"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 12,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "bureau"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "05_shipment.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "17_bureau.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.41,
+        "mean_sightline_median_u": 23.217,
+        "mean_sightline_p90_u": 124.383,
+        "mean_close_lt160_frac": 0.94,
+        "mean_choke_cells_grid24": 12.0,
+        "mean_rotation_walk_s": 7.98,
+        "mean_rotation_bhop_s": 3.567,
+        "mean_spawn_to_obj_walk_s": 1.385,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 11,
+      "mode_key": "prop",
+      "name": "Prop Hunt",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "prop_disguise_entities",
+        "prop_switches",
+        "taunt_timer"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": true,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 12,
+      "mode_key": "boss",
+      "name": "Boss Hunt",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "boss_role_selection_hp_scaling",
+        "team2_win_condition"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 13,
+      "mode_key": "clas",
+      "name": "Classic FFA",
+      "family": "deathmatch_core",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "no_sliding_flag",
+        "no_walljump_flag",
+        "real_movement_flag"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 14,
+      "mode_key": "depo",
+      "name": "Deposit",
+      "family": "tag_pickup_deposit",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "kr_tag_spawnables",
+        "tag_hold_stack",
+        "deposit_zone_tick"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 18,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "citadel"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "08_citadel.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.459,
+        "mean_sightline_median_u": 24.733,
+        "mean_sightline_p90_u": 115.883,
+        "mean_close_lt160_frac": 0.948,
+        "mean_choke_cells_grid24": 13.333,
+        "mean_rotation_walk_s": 6.765,
+        "mean_rotation_bhop_s": 3.023,
+        "mean_spawn_to_obj_walk_s": 1.328,
+        "mean_spawn_to_obj_bhop_s": 0.597
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": true,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 15,
+      "mode_key": "stalk",
+      "name": "Stalker",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "stalker_v10_leap_wallstick",
+        "stalker_invisibility",
+        "living_dizzy_anticamp"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 1,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "stalk_factory"
+      ],
+      "heldout_maps": [
+        "stalk_factory"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 1,
+        "maps": [
+          "40_stalk_factory.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.184,
+        "mean_sightline_median_u": 14.1,
+        "mean_sightline_p90_u": 109.8,
+        "mean_close_lt160_frac": 0.942,
+        "mean_choke_cells_grid24": 13.0,
+        "mean_rotation_walk_s": 6.12,
+        "mean_rotation_bhop_s": 2.74,
+        "mean_spawn_to_obj_walk_s": 2.61,
+        "mean_spawn_to_obj_bhop_s": 1.17
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 16,
+      "mode_key": "king",
+      "name": "King of the Hill",
+      "family": "zone_king_hardpoint",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "random_hill_rotation",
+        "lone_occupant_scoring",
+        "hill_kill_multiplier"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 17,
+      "mode_key": "oinc",
+      "name": "One in the Chamber",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "lives_3",
+        "ammo_limit_1_no_reload",
+        "kill_grants_bullet",
+        "10_hp_forced_class"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 18,
+      "mode_key": "trade",
+      "name": "Trade",
+      "family": "social_non_combat",
+      "sim_tier": "non_combat",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "friendly_trade_lobby",
+        "no_combat_objective"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 1,
+      "training_wave": 6,
+      "train_episodes_target": 0,
+      "train_maps": [
+        "krunk_plaza"
+      ],
+      "heldout_maps": [
+        "krunk_plaza"
+      ],
+      "round_length_s": 0.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 1,
+        "maps": [
+          "20_krunk_plaza.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.029,
+        "mean_sightline_median_u": 286.5,
+        "mean_sightline_p90_u": 456.4,
+        "mean_close_lt160_frac": 0.062,
+        "mean_choke_cells_grid24": 3.0,
+        "mean_rotation_walk_s": 0.0,
+        "mean_rotation_bhop_s": 0.0,
+        "mean_spawn_to_obj_walk_s": null,
+        "mean_spawn_to_obj_bhop_s": null
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Semi Auto (id=7, 233.3 DPS)",
+        "Sniper Rifle (id=0, >=400 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 19,
+      "mode_key": "kc",
+      "name": "Kill Confirmed",
+      "family": "tag_pickup_deposit",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "dog_tag_spawnables_8s_ttl",
+        "confirm_deny_pickup",
+        "tag_limit_65"
+      ],
+      "in_live_rotation": true,
+      "official_map_count": 21,
+      "training_wave": 2,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "05_shipment.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.424,
+        "mean_sightline_median_u": 24.55,
+        "mean_sightline_p90_u": 118.367,
+        "mean_close_lt160_frac": 0.945,
+        "mean_choke_cells_grid24": 10.667,
+        "mean_rotation_walk_s": 7.235,
+        "mean_rotation_bhop_s": 3.233,
+        "mean_spawn_to_obj_walk_s": 1.478,
+        "mean_spawn_to_obj_bhop_s": 0.663
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 20,
+      "mode_key": "def",
+      "name": "Defuse",
+      "family": "bomb_defuse",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "bomb_weapon_17_pickup",
+        "bomb_sites",
+        "2s_plant_4s_defuse_40s_fuse",
+        "lives_1_multi_round"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": true,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 21,
+      "mode_key": "shrp",
+      "name": "Sharp Shooter",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "20s_global_weapon_rotation",
+        "forced_class_9"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 8,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "littletown",
+        "shipment",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "undergrowth",
+        "bureau",
+        "hq"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "01_littletown.json",
+          "05_shipment.json",
+          "10_kanji.json",
+          "04_undergrowth.json",
+          "17_bureau.json",
+          "34_hq.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.369,
+        "mean_sightline_median_u": 26.55,
+        "mean_sightline_p90_u": 272.683,
+        "mean_close_lt160_frac": 0.899,
+        "mean_choke_cells_grid24": 9.5,
+        "mean_rotation_walk_s": 7.752,
+        "mean_rotation_bhop_s": 3.463,
+        "mean_spawn_to_obj_walk_s": 1.682,
+        "mean_spawn_to_obj_bhop_s": 0.752
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 22,
+      "mode_key": "trai",
+      "name": "Traitor",
+      "family": "asymmetric_infection_stealth",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "hidden_traitor_roles",
+        "fake_names",
+        "friendly_fire_deduction"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 23,
+      "mode_key": "raid",
+      "name": "Raid",
+      "family": "pve_coop_event",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "pve_ai_enemies_bosses",
+        "raid_map_triggers",
+        "25min_coop_run"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 4,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "laboratory",
+        "soul_sanctum"
+      ],
+      "heldout_maps": [
+        "khepri",
+        "bastion"
+      ],
+      "round_length_s": 1500.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 4,
+        "maps": [
+          "29_laboratory.json",
+          "31_soul_sanctum.json",
+          "35_khepri.json",
+          "43_bastion.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.042,
+        "mean_sightline_median_u": 314.825,
+        "mean_sightline_p90_u": 375.225,
+        "mean_close_lt160_frac": 0.703,
+        "mean_choke_cells_grid24": 1.75,
+        "mean_rotation_walk_s": 0.0,
+        "mean_rotation_bhop_s": 0.0,
+        "mean_spawn_to_obj_walk_s": null,
+        "mean_spawn_to_obj_bhop_s": null
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Semi Auto (id=7, 233.3 DPS)",
+        "Sniper Rifle (id=0, >=400 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 24,
+      "mode_key": "blitz",
+      "name": "Blitz",
+      "family": "flag_carry",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "flag_entities",
+        "rush_capture_while_own_flag_away"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": true,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 25,
+      "mode_key": "dom",
+      "name": "Domination",
+      "family": "domination_multi_zone",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "multi_dom_zones",
+        "10s_capture_progress",
+        "lockout_1.5x_multiplier"
+      ],
+      "in_live_rotation": true,
+      "official_map_count": 15,
+      "training_wave": 2,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "citadel"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "05_shipment.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "08_citadel.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.454,
+        "mean_sightline_median_u": 23.683,
+        "mean_sightline_p90_u": 114.667,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 12.5,
+        "mean_rotation_walk_s": 7.353,
+        "mean_rotation_bhop_s": 3.287,
+        "mean_spawn_to_obj_walk_s": 1.387,
+        "mean_spawn_to_obj_bhop_s": 0.622
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": true,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 26,
+      "mode_key": "sdm",
+      "name": "Squad Deathmatch",
+      "family": "deathmatch_core",
+      "sim_tier": "full",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "4_team_spawn_assignment_in_harness"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 1,
+      "train_episodes_target": 100000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 4,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 27,
+      "mode_key": "krank",
+      "name": "Kranked FFA",
+      "family": "deathmatch_core",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "15s_kranked_suicide_timer",
+        "kranked_speed_reload_firerate_bonuses"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 23,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "05_shipment.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.424,
+        "mean_sightline_median_u": 24.55,
+        "mean_sightline_p90_u": 118.367,
+        "mean_close_lt160_frac": 0.945,
+        "mean_choke_cells_grid24": 10.667,
+        "mean_rotation_walk_s": 7.235,
+        "mean_rotation_bhop_s": 3.233,
+        "mean_spawn_to_obj_walk_s": 1.478,
+        "mean_spawn_to_obj_bhop_s": 0.663
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 28,
+      "mode_key": "tdf",
+      "name": "Team Defender",
+      "family": "flag_carry",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "neutral_oneflag_entity",
+        "carrier_score_multipliers"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 14,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "littletown",
+        "citadel",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "industry"
+      ],
+      "round_length_s": 240.0,
+      "teams": true,
+      "team_count": 2,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "01_littletown.json",
+          "08_citadel.json",
+          "10_kanji.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "11_industry.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.399,
+        "mean_sightline_median_u": 27.717,
+        "mean_sightline_p90_u": 260.3,
+        "mean_close_lt160_frac": 0.905,
+        "mean_choke_cells_grid24": 12.167,
+        "mean_rotation_walk_s": 6.802,
+        "mean_rotation_bhop_s": 3.04,
+        "mean_spawn_to_obj_walk_s": 1.37,
+        "mean_spawn_to_obj_bhop_s": 0.613
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": true,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 29,
+      "mode_key": "depoffa",
+      "name": "Deposit FFA",
+      "family": "tag_pickup_deposit",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "kr_tag_spawnables",
+        "tag_hold_stack",
+        "deposit_zone_ffa_750ms"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 20,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "citadel"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "08_citadel.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.459,
+        "mean_sightline_median_u": 24.733,
+        "mean_sightline_p90_u": 115.883,
+        "mean_close_lt160_frac": 0.948,
+        "mean_choke_cells_grid24": 13.333,
+        "mean_rotation_walk_s": 6.765,
+        "mean_rotation_bhop_s": 3.023,
+        "mean_spawn_to_obj_walk_s": 1.328,
+        "mean_spawn_to_obj_bhop_s": 0.597
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": true,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 30,
+      "mode_key": "car",
+      "name": "Carrier",
+      "family": "flag_carry",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "neutral_oneflag_entity",
+        "ffa_carrier_scoring"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 3,
+      "train_episodes_target": 60000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": true,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 31,
+      "mode_key": "aon",
+      "name": "All or Nothing",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "zero_ammo_start",
+        "melee_or_kill_refill",
+        "forced_class_9"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 4,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "kanji"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 4,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "10_kanji.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.368,
+        "mean_sightline_median_u": 33.55,
+        "mean_sightline_p90_u": 347.925,
+        "mean_close_lt160_frac": 0.876,
+        "mean_choke_cells_grid24": 8.5,
+        "mean_rotation_walk_s": 6.947,
+        "mean_rotation_bhop_s": 3.105,
+        "mean_spawn_to_obj_walk_s": 1.613,
+        "mean_spawn_to_obj_bhop_s": 0.723
+      },
+      "dominant_weapons": [
+        "Mode-forced starter loadout"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 32,
+      "mode_key": "md",
+      "name": "Mag Dump",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "no_reload_weapon_box_pickups",
+        "forced_class_9"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 4,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "kanji"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 4,
+        "maps": [
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "10_kanji.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.368,
+        "mean_sightline_median_u": 33.55,
+        "mean_sightline_p90_u": 347.925,
+        "mean_close_lt160_frac": 0.876,
+        "mean_choke_cells_grid24": 8.5,
+        "mean_rotation_walk_s": 6.947,
+        "mean_rotation_bhop_s": 3.105,
+        "mean_spawn_to_obj_walk_s": 1.613,
+        "mean_spawn_to_obj_bhop_s": 0.723
+      },
+      "dominant_weapons": [
+        "Mode-forced starter loadout"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 33,
+      "mode_key": "chs",
+      "name": "Chaos Snipers",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "chaos_movement_physics_overrides",
+        "10_hp_1_ammo_sniper"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 1,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "arena"
+      ],
+      "heldout_maps": [
+        "arena"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 1,
+        "maps": [
+          "21_arena.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.408,
+        "mean_sightline_median_u": 17.6,
+        "mean_sightline_p90_u": 190.6,
+        "mean_close_lt160_frac": 0.854,
+        "mean_choke_cells_grid24": 11.0,
+        "mean_rotation_walk_s": 13.12,
+        "mean_rotation_bhop_s": 5.87,
+        "mean_spawn_to_obj_walk_s": null,
+        "mean_spawn_to_obj_bhop_s": null
+      },
+      "dominant_weapons": [
+        "Sniper Rifle (forced class 0, 10 HP, 1 ammo)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 34,
+      "mode_key": "bhffa",
+      "name": "Bighead FFA",
+      "family": "deathmatch_core",
+      "sim_tier": "partial",
+      "harness_ready": true,
+      "missing_mechanics": [
+        "bighead_hitbox_scaling_per_kill"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 3,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "hq"
+      ],
+      "heldout_maps": [
+        "eterno_simulator",
+        "piazza"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 3,
+        "maps": [
+          "34_hq.json",
+          "39_eterno_simulator.json",
+          "44_piazza.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.362,
+        "mean_sightline_median_u": 24.667,
+        "mean_sightline_p90_u": 133.7,
+        "mean_close_lt160_frac": 0.929,
+        "mean_choke_cells_grid24": 8.0,
+        "mean_rotation_walk_s": 7.323,
+        "mean_rotation_bhop_s": 3.273,
+        "mean_spawn_to_obj_walk_s": 1.75,
+        "mean_spawn_to_obj_bhop_s": 0.783
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "harness validation_results.json (720 eps, 1800 ticks @ 30 Hz)"
+    },
+    {
+      "mode_id": 35,
+      "mode_key": "zom",
+      "name": "Zombies",
+      "family": "pve_coop_event",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "zombie_ai_waves",
+        "points_economy_buy_stations",
+        "finite_ammo_powerups"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 1,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "facility"
+      ],
+      "heldout_maps": [
+        "facility"
+      ],
+      "round_length_s": 0.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 1,
+        "maps": [
+          "27_facility.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.148,
+        "mean_sightline_median_u": 166.7,
+        "mean_sightline_p90_u": 357.4,
+        "mean_close_lt160_frac": 0.5,
+        "mean_choke_cells_grid24": 7.0,
+        "mean_rotation_walk_s": 0.0,
+        "mean_rotation_bhop_s": 0.0,
+        "mean_spawn_to_obj_walk_s": null,
+        "mean_spawn_to_obj_bhop_s": null
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Semi Auto (id=7, 233.3 DPS)",
+        "Sniper Rifle (id=0, >=400 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 36,
+      "mode_key": "imp",
+      "name": "Impulsed",
+      "family": "combat_variant_loadout_lives",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "impulse_knockback_3x_non_obj",
+        "explosive_loadout_5_22",
+        "chaos_movement"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 4,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 240.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    },
+    {
+      "mode_id": 37,
+      "mode_key": "candy",
+      "name": "Candy Heist",
+      "family": "pve_coop_event",
+      "sim_tier": "missing_entities",
+      "harness_ready": false,
+      "missing_mechanics": [
+        "krunkscript_hollowmere_doors_cauldron_hollowmen"
+      ],
+      "in_live_rotation": false,
+      "official_map_count": 0,
+      "training_wave": 5,
+      "train_episodes_target": 30000,
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "round_length_s": 360.0,
+      "teams": false,
+      "team_count": 0,
+      "map_profile_agg": {
+        "map_count": 6,
+        "maps": [
+          "00_burg.json",
+          "02_sandstorm.json",
+          "01_littletown.json",
+          "03_subzero.json",
+          "04_undergrowth.json",
+          "06_freight.json"
+        ],
+        "mean_cover_density_eye_grid24": 0.431,
+        "mean_sightline_median_u": 26.383,
+        "mean_sightline_p90_u": 123.2,
+        "mean_close_lt160_frac": 0.943,
+        "mean_choke_cells_grid24": 10.833,
+        "mean_rotation_walk_s": 6.73,
+        "mean_rotation_bhop_s": 3.008,
+        "mean_spawn_to_obj_walk_s": 1.383,
+        "mean_spawn_to_obj_bhop_s": 0.62
+      },
+      "dominant_weapons": [
+        "Assault Rifle (id=1, 200.0 DPS)",
+        "Submachine Gun (id=3, 189.5 DPS)",
+        "Shotgun (id=5, <160 u)"
+      ],
+      "optimal_engagement_range_u": "0-160 (close, from spawn raycast p90 < 160 u) with p90+ mid/long peeks",
+      "objective_structure": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "timing_source": "not_simulated_missing_entities"
+    }
+  ]
+}

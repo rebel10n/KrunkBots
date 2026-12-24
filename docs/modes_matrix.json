@@ -1,0 +1,3948 @@
+{
+  "schema_version": 1,
+  "generated_date": "2026-12-24",
+  "sources": {
+    "live_game_list": "https://game.rust.krunk.io/game-list",
+    "c11_server_modes_h": "/home/dev/src/KrunkNative/shared/include/modes.h",
+    "c11_server_modes_c": "/home/dev/src/KrunkNative/shared/src/modes/modes.c",
+    "frontend_modes_json": "/home/dev/src/krunker-frontend/dist/data/modes.json",
+    "kr_server_scoring_rs": "/home/dev/src/KrunkRust/engine/kr-server/src/scoring.rs",
+    "kr_bots_features_rs": "/home/dev/src/KrunkRust/engine/kr-bots/src/features.rs"
+  },
+  "reserved_mode_ids": {
+    "38": "MODE_ID_RESERVED_RANKED_38 (former KrunkNative Ranked; never reused)"
+  },
+  "policy_schema_v1_canonical": {
+    "schema": "krunkbots-mlp-v1",
+    "magic": "KRBOT1\\0\\0",
+    "obs_dim": 48,
+    "hidden_dims": [
+      128,
+      64
+    ],
+    "act_dim": 14,
+    "param_count": 15438,
+    "binary_bytes": 61776,
+    "status": "immutable_default"
+  },
+  "policy_schema_v2_approved": {
+    "schema": "krunkbots-mlp-v2",
+    "magic": "KRBOT2\\0\\0",
+    "status": "approved_2026_12_24",
+    "core_obs_dim": 48,
+    "mode_obs_dim": 16,
+    "num_modes": 38,
+    "mode_embed_dim": 8,
+    "mlp_in_dim": 72,
+    "hidden_dims": [
+      128,
+      64
+    ],
+    "act_dim": 14,
+    "param_count": 18814,
+    "binary_bytes": 75292,
+    "cpu_headroom_verified": {
+      "scalar_us_per_bot_tick": 4.92,
+      "scalar_pct_30hz_tick": 0.0148,
+      "avx2_8wide_16bots_us_per_bot_tick": 0.533,
+      "avx2_8wide_16bots_pct_30hz_tick": 0.0256,
+      "batched_bot_ticks_per_sec": 1874670,
+      "batched_episodes_per_sec": 1041.5
+    },
+    "statistical_validation_bar": {
+      "swap_sides": true,
+      "wilson_ci95_low_vs_greedy_walk_baseline": 0.65,
+      "wilson_ci95_low_vs_native_autobhop": 0.55,
+      "paired_t_p_two_sided_max": 0.01,
+      "paired_sign_p_two_sided_max": 0.01,
+      "paired_cohens_dz_min": 0.5,
+      "overfit_win_rate_delta_pp_min": -8.0,
+      "overfit_land_acc_delta_pp_min": -8.0,
+      "overfit_top_speed_delta_pct_min": -12.0,
+      "imperfection_rate_ci95_band_prov": [
+        0.03,
+        0.1
+      ],
+      "human_likeness_min_prov": 0.75,
+      "jump_w1_ms_max_prov": 25.0,
+      "rust_python_parity_max_abs_err": 5.6e-08
+    },
+    "mode_features": [
+      {
+        "index": 48,
+        "name": "time_remaining_ratio",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 49,
+        "name": "score_diff_ratio",
+        "range": [
+          -1.0,
+          1.0
+        ]
+      },
+      {
+        "index": 50,
+        "name": "lives_remaining_ratio",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 51,
+        "name": "is_team_mode",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 52,
+        "name": "obj_active",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 53,
+        "name": "obj_rel_x",
+        "range": [
+          -3.0,
+          3.0
+        ]
+      },
+      {
+        "index": 54,
+        "name": "obj_rel_y",
+        "range": [
+          -3.0,
+          3.0
+        ]
+      },
+      {
+        "index": 55,
+        "name": "obj_rel_z",
+        "range": [
+          -3.0,
+          3.0
+        ]
+      },
+      {
+        "index": 56,
+        "name": "obj_dist",
+        "range": [
+          0.0,
+          3.0
+        ]
+      },
+      {
+        "index": 57,
+        "name": "obj_yaw_err",
+        "range": [
+          -1.0,
+          1.0
+        ]
+      },
+      {
+        "index": 58,
+        "name": "obj_owner_state",
+        "range": [
+          -1.0,
+          1.0
+        ]
+      },
+      {
+        "index": 59,
+        "name": "obj_progress_or_timer",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 60,
+        "name": "carry_or_role_state",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 61,
+        "name": "ally_flag_or_site_at_risk",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 62,
+        "name": "mode_resource_ratio",
+        "range": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "index": 63,
+        "name": "ally_nearest_dist",
+        "range": [
+          0.0,
+          3.0
+        ]
+      }
+    ]
+  },
+  "mode_count": 38,
+  "modes": [
+    {
+      "id": 0,
+      "key": "ffa",
+      "name": "Free for All",
+      "family": "deathmatch_core",
+      "in_live_rotation": true,
+      "live_ashburn_lobbies_2026_12_24": 19,
+      "in_kr_server_mode_rules": true,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 35,
+      "official_maps": [
+        "burg",
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "freight",
+        "lostworld",
+        "citadel",
+        "oasis",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "skytemple",
+        "lagoon",
+        "bureau",
+        "tortuga",
+        "tropicano",
+        "habitat",
+        "atomic",
+        "old_burg",
+        "throwback",
+        "stockade",
+        "clockwork",
+        "bazaar",
+        "erupt",
+        "hq",
+        "vivo",
+        "eterno_simulator",
+        "frontier",
+        "piazza",
+        "barnyard",
+        "candy_heist"
+      ],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "full",
+        "harness_ready": true,
+        "missing_mechanics": []
+      },
+      "training_wave": 1,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/ffa",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 1,
+      "key": "tdm",
+      "name": "Team Deathmatch",
+      "family": "deathmatch_core",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 19,
+      "official_maps": [
+        "burg",
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "lostworld",
+        "oasis",
+        "kanji",
+        "bureau",
+        "tortuga",
+        "throwback",
+        "bazaar",
+        "erupt",
+        "hq",
+        "vivo",
+        "eterno_simulator",
+        "frontier",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "lostworld"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "full",
+        "harness_ready": true,
+        "missing_mechanics": []
+      },
+      "training_wave": 1,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/tdm",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 2,
+      "key": "point",
+      "name": "Hardpoint",
+      "family": "zone_king_hardpoint",
+      "in_live_rotation": true,
+      "live_ashburn_lobbies_2026_12_24": 8,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 25,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "freight",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "lagoon",
+        "bureau",
+        "tropicano",
+        "habitat",
+        "atomic",
+        "erupt",
+        "hq",
+        "lush",
+        "vivo",
+        "eterno_simulator",
+        "frontier",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "60s_hill_rotation_timer",
+          "contested_hill_lock"
+        ]
+      },
+      "training_wave": 2,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/point",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.012,
+          "kill_bonus": 1.2,
+          "death_penalty": -1.0,
+          "on_active_zone_per_sec": 0.45,
+          "zone_rotation_approach_per_unit": 0.008,
+          "objective_kill_bonus": 0.6
+        }
+      }
+    },
+    {
+      "id": 3,
+      "key": "ctf",
+      "name": "Capture the Flag",
+      "family": "flag_carry",
+      "in_live_rotation": true,
+      "live_ashburn_lobbies_2026_12_24": 8,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": true,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 16,
+      "official_maps": [
+        "littletown",
+        "undergrowth",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "site",
+        "skytemple",
+        "lagoon",
+        "bureau",
+        "erupt",
+        "hq",
+        "eterno_simulator",
+        "frontier",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "littletown",
+        "citadel",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "undergrowth",
+        "industry",
+        "lumber"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "flag_entities",
+          "flag_carry_drop_return",
+          "flag_capture_zone"
+        ]
+      },
+      "training_wave": 2,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/ctf",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.0,
+          "flag_pickup_bonus": 2.0,
+          "flag_carry_progress_per_unit": 0.025,
+          "flag_capture_bonus": 5.0,
+          "flag_return_or_carrier_kill_bonus": 2.2,
+          "carrier_escort_proximity_per_sec": 0.15
+        }
+      }
+    },
+    {
+      "id": 4,
+      "key": "bhop",
+      "name": "Parkour",
+      "family": "movement_speedrun",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 5,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 1,
+      "official_maps": [
+        "eterno_jump"
+      ],
+      "train_maps": [
+        "eterno_jump"
+      ],
+      "heldout_maps": [
+        "eterno_jump"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "checkpoint_triggers",
+          "own_time_speedrun_clock",
+          "reset_key"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/bhop",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "checkpoint_or_finish_bonus": 4.0,
+          "forward_progress_per_unit": 0.03,
+          "fall_or_reset_penalty": -1.0
+        }
+      }
+    },
+    {
+      "id": 5,
+      "key": "hide",
+      "name": "Hide & Seek",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Hiders vs Seekers, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "wait_timers_seeker_lock",
+          "touch_conversion",
+          "no_weapons_runner"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/hide",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 6,
+      "key": "infect",
+      "name": "Infected",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Survivors vs Infected, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "wait_timer_infect",
+          "team_conversion_on_kill",
+          "infected_class_speed"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/infect",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 7,
+      "key": "race",
+      "name": "Race",
+      "family": "movement_speedrun",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 0.0,
+      "round_length_note": "untimed (0s)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 5,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "score_zone_finish_line",
+          "wait_timer_unlock",
+          "race_clock_sort"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/race",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "checkpoint_or_finish_bonus": 4.0,
+          "forward_progress_per_unit": 0.03,
+          "fall_or_reset_penalty": -1.0
+        }
+      }
+    },
+    {
+      "id": 8,
+      "key": "lms",
+      "name": "Last Man Standing",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 300.0,
+      "round_length_note": "300s fixed",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "lives_1_elimination",
+          "no_regen",
+          "wait_timer_12s"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/lms",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 9,
+      "key": "simon",
+      "name": "Simon Says",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Followers vs Simon, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "simon_role_selection",
+          "social_commands"
+        ]
+      },
+      "training_wave": 6,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/simon",
+      "train_episodes_target": 0,
+      "t4_hours_est": 0.0,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 10,
+      "key": "gun",
+      "name": "Gun Game",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 12,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "bureau",
+        "tropicano",
+        "atomic",
+        "hq",
+        "eterno_simulator",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "bureau"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "21_weapon_tier_progression",
+          "melee_setback",
+          "keep_loadout"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/gun",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 11,
+      "key": "prop",
+      "name": "Prop Hunt",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Prop vs Seekers, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 20,
+      "send_rate_hz": 20,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": true,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "prop_disguise_entities",
+          "prop_switches",
+          "taunt_timer"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/prop",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 12,
+      "key": "boss",
+      "name": "Boss Hunt",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Heros vs Boss, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "boss_role_selection_hp_scaling",
+          "team2_win_condition"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/boss",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 13,
+      "key": "clas",
+      "name": "Classic FFA",
+      "family": "deathmatch_core",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "no_sliding_flag",
+          "no_walljump_flag",
+          "real_movement_flag"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/clas",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 14,
+      "key": "depo",
+      "name": "Deposit",
+      "family": "tag_pickup_deposit",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": true,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 18,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "freight",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "lagoon",
+        "tropicano",
+        "atomic",
+        "hq",
+        "eterno_simulator",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "citadel"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "kr_tag_spawnables",
+          "tag_hold_stack",
+          "deposit_zone_tick"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/depo",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.2,
+          "tag_confirm_or_pickup_bonus": 1.4,
+          "tag_deny_bonus": 0.9,
+          "tag_deposit_per_tag_bonus": 1.25,
+          "tag_drop_death_penalty_per_tag": -0.35
+        }
+      }
+    },
+    {
+      "id": 15,
+      "key": "stalk",
+      "name": "Stalker",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Living vs Stalker, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 1,
+      "official_maps": [
+        "stalk_factory"
+      ],
+      "train_maps": [
+        "stalk_factory"
+      ],
+      "heldout_maps": [
+        "stalk_factory"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "stalker_v10_leap_wallstick",
+          "stalker_invisibility",
+          "living_dizzy_anticamp"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/stalk",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 16,
+      "key": "king",
+      "name": "King of the Hill",
+      "family": "zone_king_hardpoint",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "random_hill_rotation",
+          "lone_occupant_scoring",
+          "hill_kill_multiplier"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/king",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.012,
+          "kill_bonus": 1.2,
+          "death_penalty": -1.0,
+          "on_active_zone_per_sec": 0.45,
+          "zone_rotation_approach_per_unit": 0.008,
+          "objective_kill_bonus": 0.6
+        }
+      }
+    },
+    {
+      "id": 17,
+      "key": "oinc",
+      "name": "One in the Chamber",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 3,
+      "respawn_rule": "limited_3_lives_force_spawn_3.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "lives_3",
+          "ammo_limit_1_no_reload",
+          "kill_grants_bullet",
+          "10_hp_forced_class"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/oinc",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 18,
+      "key": "trade",
+      "name": "Trade",
+      "family": "social_non_combat",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 0.0,
+      "round_length_note": "untimed (0s)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 5,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 1,
+      "official_maps": [
+        "krunk_plaza"
+      ],
+      "train_maps": [
+        "krunk_plaza"
+      ],
+      "heldout_maps": [
+        "krunk_plaza"
+      ],
+      "eval_seeds": [],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "non_combat",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "friendly_trade_lobby",
+          "no_combat_objective"
+        ]
+      },
+      "training_wave": 6,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/trade",
+      "train_episodes_target": 0,
+      "t4_hours_est": 0.0,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "training_excluded": true
+        }
+      }
+    },
+    {
+      "id": 19,
+      "key": "kc",
+      "name": "Kill Confirmed",
+      "family": "tag_pickup_deposit",
+      "in_live_rotation": true,
+      "live_ashburn_lobbies_2026_12_24": 8,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 21,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "freight",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "skytemple",
+        "lagoon",
+        "bureau",
+        "habitat",
+        "atomic",
+        "erupt",
+        "hq",
+        "eterno_simulator",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "dog_tag_spawnables_8s_ttl",
+          "confirm_deny_pickup",
+          "tag_limit_65"
+        ]
+      },
+      "training_wave": 2,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/kc",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.2,
+          "tag_confirm_or_pickup_bonus": 1.4,
+          "tag_deny_bonus": 0.9,
+          "tag_deposit_per_tag_bonus": 1.25,
+          "tag_drop_death_penalty_per_tag": -0.35
+        }
+      }
+    },
+    {
+      "id": 20,
+      "key": "def",
+      "name": "Defuse",
+      "family": "bomb_defuse",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": true,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "bomb_weapon_17_pickup",
+          "bomb_sites",
+          "2s_plant_4s_defuse_40s_fuse",
+          "lives_1_multi_round"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/def",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.8,
+          "death_penalty": -2.5,
+          "bomb_plant_bonus": 4.0,
+          "bomb_defuse_bonus": 5.0,
+          "post_plant_site_hold_per_sec": 0.2,
+          "time_pressure_urgency_coef": 0.8,
+          "trade_kill_within_3s_bonus": 0.8
+        }
+      }
+    },
+    {
+      "id": 21,
+      "key": "shrp",
+      "name": "Sharp Shooter",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 8,
+      "official_maps": [
+        "littletown",
+        "undergrowth",
+        "shipment",
+        "kanji",
+        "bureau",
+        "hq",
+        "vivo",
+        "barnyard"
+      ],
+      "train_maps": [
+        "littletown",
+        "shipment",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "undergrowth",
+        "bureau",
+        "hq"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "20s_global_weapon_rotation",
+          "forced_class_9"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/shrp",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 22,
+      "key": "trai",
+      "name": "Traitor",
+      "family": "asymmetric_infection_stealth",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (Innocent vs Traitor, up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "hidden_traitor_roles",
+          "fake_names",
+          "friendly_fire_deduction"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/trai",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "survival_per_sec": 0.12,
+          "role_conversion_or_elimination_bonus": 2.5,
+          "death_penalty": -2.0,
+          "stealth_or_hunt_distance_shaping": 0.01
+        }
+      }
+    },
+    {
+      "id": 23,
+      "key": "raid",
+      "name": "Raid",
+      "family": "pve_coop_event",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 1500.0,
+      "round_length_note": "1500s fixed",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 5,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 4,
+      "official_maps": [
+        "laboratory",
+        "soul_sanctum",
+        "khepri",
+        "bastion"
+      ],
+      "train_maps": [
+        "laboratory",
+        "soul_sanctum"
+      ],
+      "heldout_maps": [
+        "khepri",
+        "bastion"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "pve_ai_enemies_bosses",
+          "raid_map_triggers",
+          "25min_coop_run"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/raid",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "ai_kill_or_bank_bonus": 1.0,
+          "boss_or_wave_clear_bonus": 3.5,
+          "death_penalty": -2.5,
+          "survival_per_sec": 0.04
+        }
+      }
+    },
+    {
+      "id": 24,
+      "key": "blitz",
+      "name": "Blitz",
+      "family": "flag_carry",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": true,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "flag_entities",
+          "rush_capture_while_own_flag_away"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/blitz",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.0,
+          "flag_pickup_bonus": 2.0,
+          "flag_carry_progress_per_unit": 0.025,
+          "flag_capture_bonus": 5.0,
+          "flag_return_or_carrier_kill_bonus": 2.2,
+          "carrier_escort_proximity_per_sec": 0.15
+        }
+      }
+    },
+    {
+      "id": 25,
+      "key": "dom",
+      "name": "Domination",
+      "family": "domination_multi_zone",
+      "in_live_rotation": true,
+      "live_ashburn_lobbies_2026_12_24": 4,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": true,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 15,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "bureau",
+        "tropicano",
+        "erupt",
+        "eterno_simulator",
+        "frontier",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "citadel"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "multi_dom_zones",
+          "10s_capture_progress",
+          "lockout_1.5x_multiplier"
+        ]
+      },
+      "training_wave": 2,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/dom",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.1,
+          "death_penalty": -1.0,
+          "zone_capture_progress_per_sec": 0.55,
+          "zone_capture_complete_bonus": 3.0,
+          "owned_zone_defense_kill_bonus": 0.75,
+          "lockout_break_multiplier": 1.5
+        }
+      }
+    },
+    {
+      "id": 26,
+      "key": "sdm",
+      "name": "Squad Deathmatch",
+      "family": "deathmatch_core",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": true,
+      "teams": true,
+      "team_count": 4,
+      "team_composition": "4 teams (2v... at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "full",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "4_team_spawn_assignment_in_harness"
+        ]
+      },
+      "training_wave": 1,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/sdm",
+      "train_episodes_target": 100000,
+      "t4_hours_est": 2.8,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 27,
+      "key": "krank",
+      "name": "Kranked FFA",
+      "family": "deathmatch_core",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "force_spawn_5.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 23,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "shipment",
+        "freight",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "skytemple",
+        "lagoon",
+        "tropicano",
+        "habitat",
+        "atomic",
+        "clockwork",
+        "bazaar",
+        "hq",
+        "vivo",
+        "eterno_simulator",
+        "piazza"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "shipment"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "15s_kranked_suicide_timer",
+          "kranked_speed_reload_firerate_bonuses"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/krank",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 28,
+      "key": "tdf",
+      "name": "Team Defender",
+      "family": "flag_carry",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": true,
+      "team_count": 2,
+      "team_composition": "2 teams (4v4 at max_players=8)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": true,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 14,
+      "official_maps": [
+        "littletown",
+        "subzero",
+        "undergrowth",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "site",
+        "skytemple",
+        "lagoon",
+        "tropicano",
+        "atomic",
+        "hq",
+        "eterno_simulator"
+      ],
+      "train_maps": [
+        "littletown",
+        "citadel",
+        "kanji"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "industry"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "neutral_oneflag_entity",
+          "carrier_score_multipliers"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/tdf",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.0,
+          "flag_pickup_bonus": 2.0,
+          "flag_carry_progress_per_unit": 0.025,
+          "flag_capture_bonus": 5.0,
+          "flag_return_or_carrier_kill_bonus": 2.2,
+          "carrier_escort_proximity_per_sec": 0.15
+        }
+      }
+    },
+    {
+      "id": 29,
+      "key": "depoffa",
+      "name": "Deposit FFA",
+      "family": "tag_pickup_deposit",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": true,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": true,
+        "tag_limit": 65,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 20,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "undergrowth",
+        "freight",
+        "citadel",
+        "kanji",
+        "industry",
+        "lumber",
+        "evacuation",
+        "site",
+        "tropicano",
+        "habitat",
+        "atomic",
+        "clockwork",
+        "hq",
+        "vivo",
+        "eterno_simulator",
+        "piazza",
+        "barnyard"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown",
+        "citadel"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "kr_tag_spawnables",
+          "tag_hold_stack",
+          "deposit_zone_ffa_750ms"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/depoffa",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.2,
+          "tag_confirm_or_pickup_bonus": 1.4,
+          "tag_deny_bonus": 0.9,
+          "tag_deposit_per_tag_bonus": 1.25,
+          "tag_drop_death_penalty_per_tag": -0.35
+        }
+      }
+    },
+    {
+      "id": 30,
+      "key": "car",
+      "name": "Carrier",
+      "family": "flag_carry",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": true,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404,
+        505,
+        606
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "neutral_oneflag_entity",
+          "ffa_carrier_scoring"
+        ]
+      },
+      "training_wave": 3,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/car",
+      "train_episodes_target": 60000,
+      "t4_hours_est": 2.2,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.01,
+          "kill_bonus": 1.0,
+          "death_penalty": -1.0,
+          "flag_pickup_bonus": 2.0,
+          "flag_carry_progress_per_unit": 0.025,
+          "flag_capture_bonus": 5.0,
+          "flag_return_or_carrier_kill_bonus": 2.2,
+          "carrier_escort_proximity_per_sec": 0.15
+        }
+      }
+    },
+    {
+      "id": 31,
+      "key": "aon",
+      "name": "All or Nothing",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "force_spawn_3.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 4,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "kanji"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "kanji"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "zero_ammo_start",
+          "melee_or_kill_refill",
+          "forced_class_9"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/aon",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 32,
+      "key": "md",
+      "name": "Mag Dump",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "force_spawn_3.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 4,
+      "official_maps": [
+        "littletown",
+        "sandstorm",
+        "subzero",
+        "kanji"
+      ],
+      "train_maps": [
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "kanji"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "no_reload_weapon_box_pickups",
+          "forced_class_9"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/md",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 33,
+      "key": "chs",
+      "name": "Chaos Snipers",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "force_spawn_3.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 1,
+      "official_maps": [
+        "arena"
+      ],
+      "train_maps": [
+        "arena"
+      ],
+      "heldout_maps": [
+        "arena"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "chaos_movement_physics_overrides",
+          "10_hp_1_ammo_sniper"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/chs",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 34,
+      "key": "bhffa",
+      "name": "Bighead FFA",
+      "family": "deathmatch_core",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 3,
+      "official_maps": [
+        "hq",
+        "eterno_simulator",
+        "piazza"
+      ],
+      "train_maps": [
+        "hq"
+      ],
+      "heldout_maps": [
+        "eterno_simulator",
+        "piazza"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "partial",
+        "harness_ready": true,
+        "missing_mechanics": [
+          "bighead_hitbox_scaling_per_kill"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/bhffa",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.5,
+          "trade_kill_within_3s_bonus": 0.6,
+          "death_penalty": -1.2,
+          "survival_per_sec": 0.03,
+          "headshot_bonus": 0.35
+        }
+      }
+    },
+    {
+      "id": 35,
+      "key": "zom",
+      "name": "Zombies",
+      "family": "pve_coop_event",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 0.0,
+      "round_length_note": "untimed (0s)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 5,
+      "lives": 1,
+      "respawn_rule": "no_respawn_1_life",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": true
+      },
+      "official_map_count": 1,
+      "official_maps": [
+        "facility"
+      ],
+      "train_maps": [
+        "facility"
+      ],
+      "heldout_maps": [
+        "facility"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "zombie_ai_waves",
+          "points_economy_buy_stations",
+          "finite_ammo_powerups"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/zom",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "ai_kill_or_bank_bonus": 1.0,
+          "boss_or_wave_clear_bonus": 3.5,
+          "death_penalty": -2.5,
+          "survival_per_sec": 0.04
+        }
+      }
+    },
+    {
+      "id": 36,
+      "key": "imp",
+      "name": "Impulsed",
+      "family": "combat_variant_loadout_lives",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 240.0,
+      "round_length_note": "config.gameTime default 240s (4 min)",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "force_spawn_3.0s",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "impulse_knockback_3x_non_obj",
+          "explosive_loadout_5_22",
+          "chaos_movement"
+        ]
+      },
+      "training_wave": 4,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/imp",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "damage_dealt_per_hp": 0.015,
+          "kill_bonus": 1.6,
+          "death_penalty": -1.6,
+          "tier_promotion_or_ammo_refill_bonus": 1.2,
+          "survival_per_sec": 0.05
+        }
+      }
+    },
+    {
+      "id": 37,
+      "key": "candy",
+      "name": "Candy Heist",
+      "family": "pve_coop_event",
+      "in_live_rotation": false,
+      "live_ashburn_lobbies_2026_12_24": 0,
+      "in_kr_server_mode_rules": false,
+      "teams": false,
+      "team_count": 0,
+      "team_composition": "FFA (up to 8 players)",
+      "max_players_default": 8,
+      "round_length_s": 360.0,
+      "round_length_note": "360s fixed",
+      "tick_rate_hz": 30,
+      "send_rate_hz": 20,
+      "lives": 0,
+      "respawn_rule": "standard_2.8s_respawn",
+      "objective_flags": {
+        "objective": false,
+        "flags": false,
+        "oneflag": false,
+        "dom": false,
+        "site_bomb": false,
+        "deposit": false,
+        "tag_limit": 0,
+        "prop": false,
+        "friendly": false
+      },
+      "official_map_count": 0,
+      "official_maps": [],
+      "train_maps": [
+        "burg",
+        "sandstorm",
+        "littletown"
+      ],
+      "heldout_maps": [
+        "subzero",
+        "undergrowth",
+        "freight"
+      ],
+      "eval_seeds": [
+        101,
+        202,
+        303,
+        404
+      ],
+      "harness_ticks_default": 1800,
+      "sim_support": {
+        "tier": "missing_entities",
+        "harness_ready": false,
+        "missing_mechanics": [
+          "krunkscript_hollowmere_doors_cauldron_hollowmen"
+        ]
+      },
+      "training_wave": 5,
+      "drive_dataset_dir": "MyDrive/krunkbots/datasets/modes/candy",
+      "train_episodes_target": 30000,
+      "t4_hours_est": 1.4,
+      "reward_spec": {
+        "core_anti_robotic": {
+          "imperfection_band_low": 0.03,
+          "imperfection_band_high": 0.1,
+          "imperfection_hinge_penalty": 0.4,
+          "dwell_window_ms": [
+            15.0,
+            85.0
+          ],
+          "dwell_in_band_bonus": 0.6,
+          "dwell_robotic_bonus": 0.25,
+          "dwell_sloppy_penalty": -0.2,
+          "kl_anchor_coef": 0.05,
+          "speed_coef": 0.01,
+          "aim_smoothness_penalty": -0.05,
+          "provisional_until_human_ref": [
+            "imperfection_band_low",
+            "imperfection_band_high",
+            "dwell_window_ms",
+            "imperfection_hinge_penalty"
+          ]
+        },
+        "mode_specific": {
+          "ai_kill_or_bank_bonus": 1.0,
+          "boss_or_wave_clear_bonus": 3.5,
+          "death_penalty": -2.5,
+          "survival_per_sec": 0.04
+        }
+      }
+    }
+  ]
+}

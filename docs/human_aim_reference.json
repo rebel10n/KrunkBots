@@ -1,0 +1,689 @@
+{
+  "schema_version": "2.0.0",
+  "reference_id": "human_aim_v2_prefix_unattested",
+  "generated_date": "2026-12-24",
+  "generated_at_utc": "2026-12-24T12:32:03Z",
+  "provisional": true,
+  "accepted_strict_only": false,
+  "warning": "PROVISIONAL: built from pre-fix unattested shards (0 accepted_strict shards available). Re-run with --mode strict once signed v10_bridge shards are collected.",
+  "provenance": {
+    "extraction_mode": "structural",
+    "shards_scanned": 33,
+    "shards_included": 21,
+    "verdict_shard_counts": {
+      "accepted_strict": 0,
+      "accepted_structural": 21,
+      "quarantined": 12
+    },
+    "manifest_path": "/var/tmp/krunk-data/manifest/upload_manifest.jsonl",
+    "manifest_sha256": "4259cb92e3a8f7514d078954510d545d8fb00398086d5450897b6b3b7d04416c",
+    "total_samples_included": 159,
+    "total_dropped_nonfinite": 0,
+    "has_nearest_enemy_shards": false,
+    "has_damage_channel_shards": false,
+    "shoot_ticks": 3,
+    "hit_events": 0,
+    "headshot_events": 0,
+    "kill_events": 0,
+    "ads_ticks_lt_099": 55,
+    "weapon_stratification": {
+      "unknown": {
+        "ticks": 159,
+        "shots": 3,
+        "hits": 0,
+        "headshots": 0,
+        "kills": 0
+      }
+    },
+    "shards": [
+      {
+        "shard_file": "VA_1_2716405984_nDUqRNvYdQBQ_r1.jsonl",
+        "shard_sha256": "cb08ecd0e9f4fd539aa536af51ae2e333cf63eb45fea3e7e1c0f57057e583d13",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 15,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716514148_y6BMlolrTg19_r1.jsonl",
+        "shard_sha256": "97c96f2c648c9798848ba384d49c26dd6c1b13c76ebd189d15db4a66dc453854",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 4,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716515692_USjDAK1gDo87_r1.jsonl",
+        "shard_sha256": "c89f38e3abdb2c388e293fe6936fef25524ceb11f9c5799d6dd4e9abf4abce08",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716516676_ysZLaQxfppG0_r1.jsonl",
+        "shard_sha256": "e9173f309cd9babed269906497b789dd890831f5792a0d5c81e466cb7f3fbe0a",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 6,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716627978_JLMhgavJPmy2_r1.jsonl",
+        "shard_sha256": "510257718f9beb889f3273a1d05ee5ae1131d2782ad2b16228e704ea5f4721ea",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716652390_MQXvs7UxnT5n_r1.jsonl",
+        "shard_sha256": "12fe7a3afc68b27fa1885caa6fb5ea7042bb8d4297c3db08dd8531660170e547",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716736454_UWIcHOm2eIW7_r1.jsonl",
+        "shard_sha256": "cf3522751f11c404c7130e66fcd5a5609bf2dc3828b2c189288fce6ef81cfdc3",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 4,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716742999_IGehoJfiVgWC_r1.jsonl",
+        "shard_sha256": "a1044bfa1da84f3594fff39df037c3bf088508039fd93bd765b238db0e179571",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716807667_3KAPzSYa6nW1_r1.jsonl",
+        "shard_sha256": "3d311e3fb7c5c876b2a15a8e96dc0a1b733369518b5f96197c8bef1ab14db1cc",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 6,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2716867865_ri3tYEjXfk8N_r1.jsonl",
+        "shard_sha256": "1bcd04c99ea3e53269a1d7dcffded0fc3bd7341704fdb443e1736127a8ffdb67",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 4,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717019005_mF9ZcI9Np9m0_r1.jsonl",
+        "shard_sha256": "e41cc774ce2bb7aad6b052c9a41ec8bcfc0eee436a603254e08ac67a3cf7fd6f",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 4,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717127246_ZbUyNN5VIwfA_r1.jsonl",
+        "shard_sha256": "22a7dbb726cac54cfee5d2c9fd2efc0dbae3e63d1e7b280417bcfafeaee69ef2",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 8,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717291986_UF5sA9n2m6MA_r1.jsonl",
+        "shard_sha256": "80830f118378bd41ed0549446535993804214a5aedcbba23fc7f2b4bfa41b5b4",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717351092_RLOGZJaiSlYN_r1.jsonl",
+        "shard_sha256": "8e9fa4fd9fe58ad22f2159aea2f69c0cb63f9553ada19ac743dd9eedd927425f",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 4,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717409723_one2Bgk1iRX9_r1.jsonl",
+        "shard_sha256": "726128f4d4235d9684561ada316beec92bca4cfcb5ac887006504e47977b9222",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717505625_Ajf1fK2KteNV_r1.jsonl",
+        "shard_sha256": "561592f4f58eff5d2c64a1ef01999588f9c0946dbe627d59f38e7e865f503106",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 2,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717594256_sM0Y29zjUxtZ_r1.jsonl",
+        "shard_sha256": "9c6fb02fadf13b47eb35d7fbe6cc137ee4069d4c6cf1cfada1be8becc68a95c7",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 10,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717872606_Ey5gR1Tsh97x_r1.jsonl",
+        "shard_sha256": "2f26f8aa8093a824ddb8599c8e399ac89f7f7eee1137ec987c353ebabb90ffe3",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 22,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717930411_otbo03MZ5TEf_r1.jsonl",
+        "shard_sha256": "e1a51f940b9067f4526542183b6ca3e157d5dfe1a3686c9e4dfb872666c98dc9",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 22,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2717994356_KRWX14yyLUa4_r1.jsonl",
+        "shard_sha256": "e25b66b12a456601981d12a0d326a42427b8d713ac6f337b3d62ef17aca15854",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 14,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      },
+      {
+        "shard_file": "VA_fyz64_2718253390_PhAjHvyYFqi8_r1.jsonl",
+        "shard_sha256": "d7c735f3e74a52c85bfdc53439b1c2d67e16360f8bea2f873ff8c03fd8da4193",
+        "validation_verdict": "accepted_structural",
+        "validation_reason": "missing_session_nonce;crypto_verified_not_true;label_is_human_unattested",
+        "server_build": "c11_v10_bridge_pre_fix",
+        "samples": 22,
+        "dropped_nonfinite": 0,
+        "has_nearest_enemy": false,
+        "has_damage_channel": false
+      }
+    ]
+  },
+  "distributions": {
+    "angular_speed_rad_s_all": {
+      "status": "measured",
+      "n": 138,
+      "mean_interval": {
+        "n": 138,
+        "mean": 0.009681,
+        "sd": 0.028948,
+        "ci95_low": 0.004851,
+        "ci95_high": 0.014511
+      },
+      "median_interval": {
+        "n": 138,
+        "median": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "percentiles": {
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.025424,
+        "p95": 0.098039,
+        "p99": 0.099275,
+        "max": 0.1
+      }
+    },
+    "angular_speed_rad_s_nonzero": {
+      "status": "measured",
+      "n": 14,
+      "mean_interval": {
+        "n": 14,
+        "mean": 0.095429,
+        "sd": 0.004319,
+        "ci95_low": 0.092936,
+        "ci95_high": 0.097923
+      },
+      "median_interval": {
+        "n": 14,
+        "median": 0.098039,
+        "ci95_low": 0.092593,
+        "ci95_high": 0.098039
+      },
+      "percentiles": {
+        "p10": 0.091414,
+        "p25": 0.092593,
+        "p50": 0.098039,
+        "p75": 0.098039,
+        "p90": 0.099412,
+        "p95": 0.1,
+        "p99": 0.1,
+        "max": 0.1
+      }
+    },
+    "angular_speed_yaw_abs_rad_s_nonzero": {
+      "status": "measured",
+      "n": 14,
+      "mean_interval": {
+        "n": 14,
+        "mean": 0.095429,
+        "sd": 0.004319,
+        "ci95_low": 0.092936,
+        "ci95_high": 0.097923
+      },
+      "median_interval": {
+        "n": 14,
+        "median": 0.098039,
+        "ci95_low": 0.092593,
+        "ci95_high": 0.098039
+      },
+      "percentiles": {
+        "p10": 0.091414,
+        "p25": 0.092593,
+        "p50": 0.098039,
+        "p75": 0.098039,
+        "p90": 0.099412,
+        "p95": 0.1,
+        "p99": 0.1,
+        "max": 0.1
+      }
+    },
+    "angular_speed_pitch_abs_rad_s_nonzero": {
+      "status": "measured",
+      "n": 14,
+      "mean_interval": {
+        "n": 14,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "median_interval": {
+        "n": 14,
+        "median": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "percentiles": {
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      }
+    },
+    "tracking_error_rad": {
+      "status": "insufficient_data_missing_nearest_enemy",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "target_dist_u": {
+      "status": "insufficient_data_missing_nearest_enemy",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "recoil_climb_rad": {
+      "status": "insufficient_data_missing_recoil_telemetry",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "flick_time_ms": {
+      "status": "insufficient_data_no_flick_bursts",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "reaction_latency_ms": {
+      "status": "insufficient_data_missing_nearest_enemy",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "overshoot_ratio": {
+      "status": "insufficient_data_no_flick_bursts",
+      "n": 0,
+      "mean_interval": {
+        "n": 0,
+        "mean": null,
+        "sd": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "median_interval": {
+        "n": 0,
+        "median": null,
+        "ci95_low": null,
+        "ci95_high": null
+      },
+      "percentiles": {
+        "p10": null,
+        "p25": null,
+        "p50": null,
+        "p75": null,
+        "p90": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      }
+    },
+    "hit_rate": {
+      "status": "insufficient_data_missing_hit_events",
+      "n_shots": 3,
+      "n_hits": 0,
+      "value": null
+    },
+    "headshot_rate": {
+      "status": "insufficient_data_missing_hit_events",
+      "n_hits": 0,
+      "n_headshots": 0,
+      "value": null
+    },
+    "accuracy_vs_time_since_acquisition": {
+      "status": "insufficient_data_missing_target_and_hit_events",
+      "n_shots": 3,
+      "n_hits": 0,
+      "bins_ms": []
+    },
+    "aim_error_vs_target_angular_velocity": {
+      "status": "insufficient_data_missing_nearest_enemy",
+      "n": 0,
+      "bins": []
+    },
+    "aim_val_ads": {
+      "status": "measured",
+      "n": 159,
+      "mean_interval": {
+        "n": 159,
+        "mean": 0.654088,
+        "sd": 0.477168,
+        "ci95_low": 0.579919,
+        "ci95_high": 0.728257
+      },
+      "median_interval": {
+        "n": 159,
+        "median": 1.0,
+        "ci95_low": 1.0,
+        "ci95_high": 1.0
+      },
+      "percentiles": {
+        "p10": 0.0,
+        "p25": 0.0,
+        "p50": 1.0,
+        "p75": 1.0,
+        "p90": 1.0,
+        "p95": 1.0,
+        "p99": 1.0,
+        "max": 1.0
+      }
+    }
+  },
+  "calibration_mapping": {
+    "krunknative_c11": {
+      "files": [
+        "/home/dev/src/KrunkNative/shared/src/bot_sense.c",
+        "/home/dev/src/KrunkNative/shared/src/bots.c"
+      ],
+      "parameters": [
+        {
+          "human_metric": "tracking_error_rad (p50 / p90)",
+          "target_param": "BotSenseProfile.aim_error_locked / aim_error",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "143-150, 553-556",
+          "mapping": "Set aim_error_locked = tracking_error_rad.p50 and aim_error = tracking_error_rad.p90 (requires nearest_enemy telemetry; currently unmeasured)."
+        },
+        {
+          "human_metric": "reaction_latency_ms (p50)",
+          "target_param": "BotSenseProfile.reaction_ms",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "143-150, 584-585",
+          "mapping": "Set reaction_ms = reaction_latency_ms.p50; keep hot-switch multiplier 0.35x until hot-switch samples are measured (requires nearest_enemy LOS onset)."
+        },
+        {
+          "human_metric": "aim_error_vs_target_angular_velocity (slope)",
+          "target_param": "angular error multiplier (currently hardcoded 0.35f)",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "624-637",
+          "mapping": "Replace constant 0.35f with empirical OLS slope of tracking_error_rad / baseline vs target angular speed (rad/s) clamped to [0, 3.0] rad/s."
+        },
+        {
+          "human_metric": "angular_speed_rad_s (p95 nonzero)",
+          "target_param": "BotSenseProfile.track_rate / slew cap",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "143-150",
+          "mapping": "Calibrate per-tier track_rate against human nonzero angular speed percentiles (p50 normal, p75 hard, p95 max)."
+        },
+        {
+          "human_metric": "accuracy_vs_time_since_acquisition",
+          "target_param": "BotSenseProfile.aim_decay",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "553-556",
+          "mapping": "Fit exponential decay aim_decay from tracking error / hit rate vs lock_ms curve."
+        },
+        {
+          "human_metric": "overshoot_ratio (p50)",
+          "target_param": "err_ease time constant (currently 120.0f ms)",
+          "file": "KrunkNative/shared/src/bot_sense.c",
+          "lines": "642-644",
+          "mapping": "Replace overdamped exponential ease with underdamped second-order step response when overshoot_ratio > 0.05."
+        },
+        {
+          "human_metric": "BotProfile reaction + attack_delay",
+          "target_param": "bot_profile() / bot->reaction",
+          "file": "KrunkNative/shared/src/bots.c",
+          "lines": "1592-1596, 1789-1790",
+          "mapping": "Align k_easy/k_normal/k_hard/k_max reaction sums with human reaction_latency_ms quartiles once measured."
+        }
+      ]
+    },
+    "krunkrust": {
+      "files": [
+        "/home/dev/src/KrunkRust/engine/kr-server/src/simbots.rs"
+      ],
+      "parameters": [
+        {
+          "human_metric": "angular_speed_yaw_rad_s / pitch (p95 nonzero)",
+          "target_param": "MAX_AIM_YAW_RATE (7.5), MAX_AIM_PITCH_RATE (5.5), BotSkillProfile.aim_yaw_rate / aim_pitch_rate",
+          "file": "KrunkRust/engine/kr-server/src/simbots.rs",
+          "lines": "50-52, 244-245, 278-336",
+          "mapping": "Set Novice=p50, Casual=p75, Skilled=p90, Pro=p95 of measured nonzero yaw/pitch angular speed."
+        },
+        {
+          "human_metric": "flick_time_ms / angular_speed_rad_s (p99 vs p75)",
+          "target_param": "FLICK_YAW_MULT (1.45), aim_curve_step()",
+          "file": "KrunkRust/engine/kr-server/src/simbots.rs",
+          "lines": "54, 1379-1391",
+          "mapping": "Set FLICK_YAW_MULT = flick_peak_speed / steady_track_speed once target-referenced flicks are available."
+        },
+        {
+          "human_metric": "tracking_error_rad (p50)",
+          "target_param": "BotSkillProfile.aim_jitter_rad",
+          "file": "KrunkRust/engine/kr-server/src/simbots.rs",
+          "lines": "246, 280-337",
+          "mapping": "Replace hardcoded uniform/gaussian jitter (0.14/0.075/0.03/0.0) with empirical tracking error distribution quantiles."
+        },
+        {
+          "human_metric": "reaction_latency_ms (p50)",
+          "target_param": "BotSkillProfile.reaction_delay_s",
+          "file": "KrunkRust/engine/kr-server/src/simbots.rs",
+          "lines": "247, 281-338",
+          "mapping": "Replace hardcoded 0.45/0.28/0.16/0.08 s with human reaction_latency_ms quartiles / 1000.0."
+        }
+      ]
+    }
+  },
+  "honest_limit": "Signed human shards are a strong behavioral signal, not cryptographic proof of human identity. The Origin header is spoofable by a non-browser WebSocket client, environment variables are forgeable by the process owner, there is no account binding, and TRACE_MAX_TOTAL_BYTES is per-process rather than an OS quota. This reference is versioned and must be re-measured as new signed shards arrive."
+}

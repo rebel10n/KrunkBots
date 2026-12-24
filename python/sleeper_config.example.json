@@ -1,0 +1,60 @@
+{
+  "target": {
+    "ws_url": "ws://127.0.0.1:21015/ws",
+    "http_base": "http://127.0.0.1:21015",
+    "game_id": "SSS:fyz64-m0",
+    "map_pin": null,
+    "origin": "http://127.0.0.1:21015",
+    "region": "SSS",
+    "timeout_s": 10.0,
+    "allow_external": false
+  },
+  "maps": [
+    "Burg",
+    "Littletown",
+    "Sandstorm"
+  ],
+  "session": {
+    "max_duration_s": 60.0,
+    "max_ticks": 0,
+    "max_reconnects": 5,
+    "reconnect_backoff_s": 0.5,
+    "reconnect_max_backoff_s": 8.0,
+    "tick_rate_hz": 30,
+    "send_rate_hz": 10,
+    "class_index": 1,
+    "player_name": "Guest",
+    "ahnum_step": 2
+  },
+  "behavior": {
+    "profile": "casual_human",
+    "seed": 1337,
+    "reaction_time_ms": [180.0, 340.0],
+    "aim_error_deg": [2.0, 6.5],
+    "aim_smooth_tau_ms": 140.0,
+    "max_turn_deg_per_s": 240.0,
+    "move_jitter": 0.18,
+    "jump_prob": 0.04,
+    "jump_dwell_ms": [45.0, 220.0],
+    "strafe_switch_s": [0.7, 2.4],
+    "shoot_burst_ms": [120.0, 520.0],
+    "ads_prob": 0.25,
+    "idle_pause_prob": 0.01,
+    "idle_pause_s": [0.3, 1.2],
+    "no_aim_assist": true,
+    "no_wallhack": true
+  },
+  "label": {
+    "mode": "server_state",
+    "server_bot_table_path": null,
+    "known_bot_sids": [],
+    "known_human_sids": []
+  },
+  "output": {
+    "staging_dir": "/var/tmp/krunk-data/sleeper",
+    "shard_prefix": "sleeper",
+    "max_session_bytes": 16777216,
+    "max_total_bytes": 268435456,
+    "gzip_on_close": true
+  }
+}

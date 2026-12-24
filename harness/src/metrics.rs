@@ -4,6 +4,16 @@ use std::f64::consts::PI;
 use std::fs;
 use std::path::Path;
 
+/// Single authoritative jump-dwell imperfection window (matches python/trainer.py and docs/metrics_spec.md).
+/// At 30 Hz (dt = 33.333 ms): 1 tick (33.33 ms) and 2 ticks (66.67 ms) are human-paced (not imperfect);
+/// 0 ticks (0.00 ms, robotic instant-hop) and >= 3 ticks (>= 100.00 ms, late hop) are imperfect.
+pub const IMPERFECTION_DWELL_MIN_MS: f64 = 15.0;
+pub const IMPERFECTION_DWELL_MAX_MS: f64 = 85.0;
+
+pub fn is_imperfect_jump_dwell(dwell_ms: f64) -> bool {
+    dwell_ms < IMPERFECTION_DWELL_MIN_MS || dwell_ms > IMPERFECTION_DWELL_MAX_MS
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ScoringScales {
     pub w_jump_w1: f64,
@@ -145,7 +155,23 @@ pub struct EpisodeTracker {
     pub kills: u32,
     pub deaths: u32,
     pub damage_dealt: i64,
+    pub first_death_tick: Option<usize>,
+
+    // Combat accuracy, contact, engagement, and team trade instrumentation.
+    pub shots_fired: u32,
+    pub shots_hit: u32,
+    pub first_contact_tick: Option<usize>,
+    pub engagements_total: u32,
+    pub engagement_damage_sum: i64,
+    engagement_active: bool,
+    engagement_last_tick: usize,
+    pub trade_eligible_events: u32,
+    pub trade_kills: u32,
+    pub objective_events: u32,
 }
+
+/// 3.0 s engagement gap timeout at 30 Hz (90 ticks).
+pub const ENGAGEMENT_GAP_TICKS: usize = 90;
 
 impl EpisodeTracker {
     pub fn new(dt_s: f64) -> Self {
@@ -189,19 +215,71 @@ impl EpisodeTracker {
             kills: 0,
             deaths: 0,
             damage_dealt: 0,
+            first_death_tick: None,
+            shots_fired: 0,
+            shots_hit: 0,
+            first_contact_tick: None,
+            engagements_total: 0,
+            engagement_damage_sum: 0,
+            engagement_active: false,
+            engagement_last_tick: 0,
+            trade_eligible_events: 0,
+            trade_kills: 0,
+            objective_events: 0,
         }
+    }
+
+    pub fn record_los_contact(&mut self, tick: usize) {
+        if self.first_contact_tick.is_none() {
+            self.first_contact_tick = Some(tick);
+        }
+    }
+
+    pub fn record_shot(&mut self, tick: usize, hit: bool, damage: i32) {
+        self.shots_fired += 1;
+        if hit {
+            self.shots_hit += 1;
+            let dmg = i64::from(damage.max(0));
+            if self.first_contact_tick.is_none() {
+                self.first_contact_tick = Some(tick);
+            }
+            if !self.engagement_active || tick.saturating_sub(self.engagement_last_tick) > ENGAGEMENT_GAP_TICKS {
+                self.engagements_total += 1;
+                self.engagement_active = true;
+            }
+            self.engagement_last_tick = tick;
+            self.engagement_damage_sum += dmg;
+        }
+    }
+
+    pub fn record_damage_taken(&mut self, tick: usize) {
+        if self.first_contact_tick.is_none() {
+            self.first_contact_tick = Some(tick);
+        }
+        if !self.engagement_active || tick.saturating_sub(self.engagement_last_tick) > ENGAGEMENT_GAP_TICKS {
+            self.engagements_total += 1;
+            self.engagement_active = true;
+        }
+        self.engagement_last_tick = tick;
     }
 
     pub fn record_tick(&mut self, tick: usize, p: &PlayerSim, strafe_right_input: f64) {
         self.total_ticks += 1;
         if !p.alive {
+            if self.was_alive && self.first_death_tick.is_none() {
+                self.first_death_tick = Some(tick);
+            }
             self.was_alive = false;
             self.in_jump = false;
             self.pending_landing = None;
             self.last_takeoff_tick = None;
             self.last_land_tick = None;
+            self.engagement_active = false;
             self.life_ticks = 0;
             return;
+        }
+        if self.engagement_active && tick.saturating_sub(self.engagement_last_tick) > ENGAGEMENT_GAP_TICKS {
+            self.engagement_active = false;
         }
 
         self.alive_ticks += 1;
@@ -277,8 +355,12 @@ impl EpisodeTracker {
         let jumped_now = self.was_grounded && !p.on_ground && p.vel_y > 10.0;
         if jumped_now {
             if let (Some(prev_to), Some(prev_land)) = (self.last_takeoff_tick, self.last_land_tick) {
-                let dwell_ticks = tick.saturating_sub(prev_land);
-                let dwell_ms = (dwell_ticks as f64) * self.dt_ms;
+                // Subtract the 1-tick transition required by self.was_grounded so a robotic
+                // HoldToHop jump on the very next tick after landing measures 0 idle dwell ticks (0.0 ms)
+                // and triggers is_imperfect_jump_dwell(0.0).
+                let raw_dwell_ticks = tick.saturating_sub(prev_land);
+                let idle_dwell_ticks = raw_dwell_ticks.saturating_sub(1);
+                let dwell_ms = (idle_dwell_ticks as f64) * self.dt_ms;
                 if dwell_ms <= 1500.0 {
                     let interval_ms = (tick.saturating_sub(prev_to) as f64) * self.dt_ms;
                     // Local ideal interval is landing - takeoff (0 extra dwell ticks).
@@ -288,11 +370,11 @@ impl EpisodeTracker {
                     self.jump_interval_errors_ms.push(err_ms);
 
                     self.chained_hops_total += 1;
-                    let late_hop = dwell_ms > self.dt_ms + 0.5;
+                    let bad_dwell = is_imperfect_jump_dwell(dwell_ms);
                     let missed_slide = self.last_land_v_pre >= 60.0
                         && !self.last_land_had_slide
                         && self.last_land_min_speed < 0.95 * self.last_land_v_pre;
-                    if late_hop || missed_slide {
+                    if bad_dwell || missed_slide {
                         self.chained_hops_imperfect += 1;
                     }
                 }
@@ -389,6 +471,19 @@ impl EpisodeTracker {
         self.kills += other.kills;
         self.deaths += other.deaths;
         self.damage_dealt += other.damage_dealt;
+        if let Some(ft) = other.first_death_tick {
+            self.first_death_tick = Some(self.first_death_tick.map_or(ft, |cur| cur.min(ft)));
+        }
+        self.shots_fired += other.shots_fired;
+        self.shots_hit += other.shots_hit;
+        if let Some(fc) = other.first_contact_tick {
+            self.first_contact_tick = Some(self.first_contact_tick.map_or(fc, |cur| cur.min(fc)));
+        }
+        self.engagements_total += other.engagements_total;
+        self.engagement_damage_sum += other.engagement_damage_sum;
+        self.trade_eligible_events += other.trade_eligible_events;
+        self.trade_kills += other.trade_kills;
+        self.objective_events += other.objective_events;
     }
 }
 
@@ -412,11 +507,32 @@ pub struct ComputedMetrics {
     pub imperfection_rate: f64,
     pub imperfection_dev: f64,
     pub human_likeness_score: f64,
+    pub movement_likeness_score: f64,
+    pub movement_likeness_includes_combat: bool,
+    pub combined_authenticity_score: f64,
+    pub combined_authenticity_includes_combat: bool,
+    pub objective_events: u32,
+    pub imperfection_dwell_min_ms: f64,
+    pub imperfection_dwell_max_ms: f64,
     pub survivability_ratio: f64,
     pub mean_life_s: f64,
     pub kills: u32,
     pub deaths: u32,
     pub damage_dealt: i64,
+    pub damage_per_round: f64,
+    pub kd_ratio: f64,
+    pub time_to_first_death_s: f64,
+    pub died_in_episode: bool,
+    pub shots_fired: u32,
+    pub shots_hit: u32,
+    pub aim_accuracy: f64,
+    pub time_to_first_contact_s: f64,
+    pub contact_in_episode: bool,
+    pub engagements_total: u32,
+    pub damage_per_engagement: f64,
+    pub trade_eligible_events: u32,
+    pub trade_kills: u32,
+    pub trade_rate: Option<f64>,
 }
 
 fn mean(xs: &[f64]) -> f64 {
@@ -507,6 +623,45 @@ pub fn compute_metrics(tracker: &EpisodeTracker, reference: &ReferenceDistributi
     let total_alive_s = (tracker.alive_ticks as f64) * tracker.dt_s;
     let mean_life_s = total_alive_s / ((tracker.deaths + 1) as f64);
 
+    let episode_duration_s = (tracker.total_ticks as f64) * tracker.dt_s;
+    let (time_to_first_death_s, died_in_episode) = match tracker.first_death_tick {
+        Some(ft) => ((ft as f64) * tracker.dt_s, true),
+        None => (episode_duration_s, false),
+    };
+    let kd_ratio = (tracker.kills as f64) / (tracker.deaths.max(1) as f64);
+    let aim_accuracy = if tracker.shots_fired == 0 {
+        0.0
+    } else {
+        (tracker.shots_hit as f64) / (tracker.shots_fired as f64)
+    };
+    let (time_to_first_contact_s, contact_in_episode) = match tracker.first_contact_tick {
+        Some(fc) => ((fc as f64) * tracker.dt_s, true),
+        None => (episode_duration_s, false),
+    };
+    let damage_per_engagement = if tracker.engagements_total == 0 {
+        0.0
+    } else {
+        (tracker.engagement_damage_sum as f64) / (tracker.engagements_total as f64)
+    };
+    let trade_rate = if tracker.trade_eligible_events == 0 {
+        None
+    } else {
+        Some((tracker.trade_kills as f64) / (tracker.trade_eligible_events as f64))
+    };
+
+    // Separate combat-aware authenticity score (CAP-12).
+    // Keeps movement_likeness_score pure movement; a do-nothing bot (0 shots, 0 damage)
+    // receives combat_score = 0.0 and cannot hide behind survivability or reference match.
+    let combat_score = if tracker.shots_fired == 0 && tracker.damage_dealt == 0 {
+        0.0
+    } else {
+        let dmg_term = ((tracker.damage_dealt as f64) / 300.0).clamp(0.0, 1.0);
+        let acc_term = aim_accuracy.clamp(0.0, 1.0);
+        let surv_term = survivability_ratio.clamp(0.0, 1.0);
+        0.45 * dmg_term + 0.35 * acc_term + 0.20 * surv_term
+    };
+    let combined_authenticity_score = 0.50 * human_likeness_score + 0.50 * combat_score;
+
     ComputedMetrics {
         reference_id: reference.reference_id.clone(),
         reference_provisional: reference.provisional,
@@ -526,11 +681,32 @@ pub fn compute_metrics(tracker: &EpisodeTracker, reference: &ReferenceDistributi
         imperfection_rate,
         imperfection_dev,
         human_likeness_score,
+        movement_likeness_score: human_likeness_score,
+        movement_likeness_includes_combat: false,
+        combined_authenticity_score,
+        combined_authenticity_includes_combat: true,
+        objective_events: tracker.objective_events,
+        imperfection_dwell_min_ms: IMPERFECTION_DWELL_MIN_MS,
+        imperfection_dwell_max_ms: IMPERFECTION_DWELL_MAX_MS,
         survivability_ratio,
         mean_life_s,
         kills: tracker.kills,
         deaths: tracker.deaths,
         damage_dealt: tracker.damage_dealt,
+        damage_per_round: tracker.damage_dealt as f64,
+        kd_ratio,
+        time_to_first_death_s,
+        died_in_episode,
+        shots_fired: tracker.shots_fired,
+        shots_hit: tracker.shots_hit,
+        aim_accuracy,
+        time_to_first_contact_s,
+        contact_in_episode,
+        engagements_total: tracker.engagements_total,
+        damage_per_engagement,
+        trade_eligible_events: tracker.trade_eligible_events,
+        trade_kills: tracker.trade_kills,
+        trade_rate,
     }
 }
 
@@ -589,5 +765,63 @@ mod tests {
         }
         let m = compute_metrics(&tr, &ref_dist);
         assert!((m.human_likeness_score - 1.0).abs() < 1e-9, "got {}", m.human_likeness_score);
+        assert!(!m.movement_likeness_includes_combat);
+        assert!(m.combined_authenticity_includes_combat);
+        // Do-nothing bot (0 shots, 0 damage) scores 0.50 on combined_authenticity_score despite 1.0 movement match.
+        assert!((m.combined_authenticity_score - 0.50).abs() < 1e-9, "got {}", m.combined_authenticity_score);
+    }
+
+    #[test]
+    fn imperfection_dwell_matches_trainer_at_30hz() {
+        let dt_ms = 1000.0 / 30.0;
+        assert!(is_imperfect_jump_dwell(0.0 * dt_ms)); // 0 ticks = robotic instant-hop
+        assert!(!is_imperfect_jump_dwell(1.0 * dt_ms)); // 1 tick = 33.33 ms = human-paced
+        assert!(!is_imperfect_jump_dwell(2.0 * dt_ms)); // 2 ticks = 66.67 ms = human-paced
+        assert!(is_imperfect_jump_dwell(3.0 * dt_ms)); // 3 ticks = 100.00 ms = late hop
+        assert!(is_imperfect_jump_dwell(5.0 * dt_ms)); // 5 ticks = 166.67 ms = late hop
+    }
+
+    #[test]
+    fn instant_hop_triggers_imperfect_dwell_in_tracker() {
+        use kr_server::sim::PlayerSim;
+        let dt_s = 1.0 / 30.0;
+        let mut tr = EpisodeTracker::new(dt_s);
+        let mut p = PlayerSim::new_with_yaw(1, "hop".into(), 1, [0.0, 0.0, 0.0], 0.0);
+        p.alive = true;
+        // Tick 0: grounded init
+        p.on_ground = true;
+        tr.record_tick(0, &p, 0.0);
+        // Tick 1: takeoff 1
+        p.on_ground = false;
+        p.vel_y = 30.0;
+        tr.record_tick(1, &p, 0.0);
+        // Tick 2: land 1
+        p.on_ground = true;
+        p.vel_y = 0.0;
+        tr.record_tick(2, &p, 0.0);
+        // Tick 3: robotic instant re-jump (0 idle grounded ticks after landing tick 2)
+        p.on_ground = false;
+        p.vel_y = 30.0;
+        tr.record_tick(3, &p, 0.0);
+        assert_eq!(tr.chained_hops_total, 1);
+        assert_eq!(tr.chained_hops_imperfect, 1);
+    }
+
+    #[test]
+    fn combat_accuracy_contact_and_engagement_tracking() {
+        let mut tr = EpisodeTracker::new(1.0 / 30.0);
+        tr.record_los_contact(15);
+        tr.record_shot(20, true, 30);
+        tr.record_shot(25, false, 0);
+        tr.record_shot(30, true, 40);
+        // Gap > 90 ticks opens a second engagement.
+        tr.record_shot(150, true, 25);
+        tr.record_shot(155, false, 0);
+        assert_eq!(tr.shots_fired, 5);
+        assert_eq!(tr.shots_hit, 3);
+        assert_eq!(tr.first_contact_tick, Some(15));
+        assert_eq!(tr.engagements_total, 2);
+        assert_eq!(tr.engagement_damage_sum, 95);
+        assert_eq!(tr.trade_eligible_events, 0);
     }
 }

@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pt
+*.pth
+.venv/
+
+# Rust build outputs
+harness/target/
+harness/target-squad/
+target/
+target-*/
+
+# Local datasets, checkpoints, and scratch outputs (kept under /var/tmp/krunk-data or cache)
+data/
+runs/
+checkpoints/
+*.jsonl
+*.jsonl.gz
+*.csv
+*.parquet
+*.bin
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.onnx
+*.safetensors
+*.ckpt
+*.krbot
+*.krbot2
+policy_weights.json
+
+# Secrets, credentials, keys, tokens, cookies, and sessions
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+hmac.key
+signing.key
+credentials.json
+token.json
+client_secret.json
+client_secrets.json
+secrets.json
+service_account*.json
+rclone.conf
+*.cookie
+*.cookies
+cookies.txt
+session.json
+sessions/
+
+# Files containing personal account email references (kept local only)
+docs/dataset_pipeline.md
+docs/drive_authorization.md
+docs/teacher_report.md
+python/accounts.example.json
+python/upload_dataset.py

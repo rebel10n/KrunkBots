@@ -1,0 +1,1580 @@
+{
+  "timestamp_utc": "2026-12-24T07:55:59Z",
+  "team_size": 4,
+  "ticks_per_episode": 1800,
+  "total_episodes": 264,
+  "objective_enabled": false,
+  "maps": [
+    "burg",
+    "sandstorm",
+    "littletown",
+    "subzero",
+    "undergrowth",
+    "freight"
+  ],
+  "seeds": [
+    101,
+    202
+  ],
+  "coordinated_overall": {
+    "team_a": "squad_coordinated",
+    "team_b": "all_5_baselines",
+    "episodes": 120,
+    "wins_a": 82,
+    "draws": 17,
+    "wins_b": 21,
+    "team_win_rate": {
+      "successes": 90.5,
+      "n": 120,
+      "rate": 0.7541666666666667,
+      "ci95_low": 0.6700390060465584,
+      "ci95_high": 0.822526251023934
+    },
+    "team_kd": {
+      "n": 120,
+      "mean": 2.4258866739197624,
+      "sd": 2.5038369491504384,
+      "ci95_low": 1.9732992146466246,
+      "ci95_high": 2.8784741331929
+    },
+    "deaths_per_member": {
+      "n": 120,
+      "mean": 1.8270833333333334,
+      "sd": 1.3084228724557154,
+      "ci95_low": 1.5905760065680978,
+      "ci95_high": 2.0635906600985687
+    },
+    "contribution_spread_cv": {
+      "n": 120,
+      "mean": 0.5278771004297272,
+      "sd": 0.4356008055947854,
+      "ci95_low": 0.4491389613794313,
+      "ci95_high": 0.6066152394800232
+    },
+    "team_damage_concentration": {
+      "n": 120,
+      "mean": 0.3179609593267081,
+      "sd": 0.1790832744993897,
+      "ci95_low": 0.28559030346930747,
+      "ci95_high": 0.3503316151841087
+    },
+    "focus_fire_hit_rate": {
+      "n": 120,
+      "mean": 0.9342156942031242,
+      "sd": 0.18043971804204015,
+      "ci95_low": 0.9015998509197517,
+      "ci95_high": 0.9668315374864968
+    },
+    "trade_success_rate": {
+      "n": 120,
+      "mean": 0.4036076056296644,
+      "sd": 0.2656533673964912,
+      "ci95_low": 0.3555887509521958,
+      "ci95_high": 0.45162646030713305
+    },
+    "claim_violation_rate": {
+      "n": 120,
+      "mean": 0.0018479691217339364,
+      "sd": 0.0030538985723503886,
+      "ci95_low": 0.0012959538652265604,
+      "ci95_high": 0.0023999843782413124
+    },
+    "objective_hold_rate": {
+      "n": 120,
+      "mean": 0.0,
+      "sd": 0.0,
+      "ci95_low": 0.0,
+      "ci95_high": 0.0
+    },
+    "objective_captures_per_ep": {
+      "n": 120,
+      "mean": 0.0,
+      "sd": 0.0,
+      "ci95_low": 0.0,
+      "ci95_high": 0.0
+    },
+    "coordination_score": {
+      "n": 120,
+      "mean": 0.6837098951361956,
+      "sd": 0.10911628243238812,
+      "ci95_low": 0.663986302093062,
+      "ci95_high": 0.7034334881793293
+    },
+    "score_diff_paired": {
+      "n_pairs": 120,
+      "mean_diff": 4.425,
+      "sd_diff": 5.766700263822725,
+      "ci95_low": 3.3826253271289004,
+      "ci95_high": 5.467374672871099,
+      "t_stat": 8.405750970499433,
+      "t_p_two_sided": 1.0659929437549485e-13,
+      "cohens_dz": 0.7673365698855802,
+      "sign_wins_a": 82,
+      "sign_wins_b": 21,
+      "sign_ties": 17,
+      "sign_p_two_sided": 1.069675021671963e-9
+    },
+    "kill_diff_paired": {
+      "n_pairs": 120,
+      "mean_diff": 4.425,
+      "sd_diff": 5.766700263822725,
+      "ci95_low": 3.3826253271289004,
+      "ci95_high": 5.467374672871099,
+      "t_stat": 8.405750970499433,
+      "t_p_two_sided": 1.0659929437549485e-13,
+      "cohens_dz": 0.7673365698855802,
+      "sign_wins_a": 82,
+      "sign_wins_b": 21,
+      "sign_ties": 17,
+      "sign_p_two_sided": 1.069675021671963e-9
+    },
+    "behaviour_counts": {
+      "RetreatWhenOutnumbered": 2292,
+      "BreakPushUtility": 1042,
+      "HoldAngle": 454,
+      "RotateOnCallout": 144470,
+      "TradeOnContact": 98563,
+      "AvoidOverextend": 1582
+    }
+  },
+  "individual_overall": {
+    "team_a": "squad_individual",
+    "team_b": "all_5_baselines",
+    "episodes": 120,
+    "wins_a": 82,
+    "draws": 11,
+    "wins_b": 27,
+    "team_win_rate": {
+      "successes": 87.5,
+      "n": 120,
+      "rate": 0.7291666666666666,
+      "ci95_low": 0.6434688052993781,
+      "ci95_high": 0.8006474100920494
+    },
+    "team_kd": {
+      "n": 120,
+      "mean": 1.8291691678204836,
+      "sd": 1.4195332704481027,
+      "ci95_low": 1.5725777965477716,
+      "ci95_high": 2.0857605390931955
+    },
+    "deaths_per_member": {
+      "n": 120,
+      "mean": 1.7854166666666667,
+      "sd": 1.193159703070303,
+      "ci95_low": 1.5697440292359797,
+      "ci95_high": 2.0010893040973534
+    },
+    "contribution_spread_cv": {
+      "n": 120,
+      "mean": 0.5991942207602301,
+      "sd": 0.46165067706414176,
+      "ci95_low": 0.5157473704870615,
+      "ci95_high": 0.6826410710333987
+    },
+    "team_damage_concentration": {
+      "n": 120,
+      "mean": 0.31887946464268907,
+      "sd": 0.18502686883159913,
+      "ci95_low": 0.28543445917211674,
+      "ci95_high": 0.3523244701132614
+    },
+    "focus_fire_hit_rate": {
+      "n": 120,
+      "mean": 0.8933070417953634,
+      "sd": 0.19900551707112052,
+      "ci95_low": 0.8573352899673876,
+      "ci95_high": 0.9292787936233391
+    },
+    "trade_success_rate": {
+      "n": 120,
+      "mean": 0.27172348484848474,
+      "sd": 0.22912700051113913,
+      "ci95_low": 0.2303070471497771,
+      "ci95_high": 0.3131399225471924
+    },
+    "claim_violation_rate": {
+      "n": 120,
+      "mean": 0.001280365681619664,
+      "sd": 0.00288826833023404,
+      "ci95_low": 0.0007582893436523583,
+      "ci95_high": 0.0018024420195869697
+    },
+    "objective_hold_rate": {
+      "n": 120,
+      "mean": 0.0,
+      "sd": 0.0,
+      "ci95_low": 0.0,
+      "ci95_high": 0.0
+    },
+    "objective_captures_per_ep": {
+      "n": 120,
+      "mean": 0.0,
+      "sd": 0.0,
+      "ci95_low": 0.0,
+      "ci95_high": 0.0
+    },
+    "coordination_score": {
+      "n": 120,
+      "mean": 0.4721447546560632,
+      "sd": 0.08373846560351923,
+      "ci95_low": 0.4570083938783428,
+      "ci95_high": 0.4872811154337836
+    },
+    "score_diff_paired": {
+      "n_pairs": 120,
+      "mean_diff": 3.566666666666667,
+      "sd_diff": 5.177088071141783,
+      "ci95_low": 2.6308688554927615,
+      "ci95_high": 4.502464477840572,
+      "t_stat": 7.546882577967223,
+      "t_p_two_sided": 9.875679105109896e-12,
+      "cohens_dz": 0.6889329711325647,
+      "sign_wins_a": 82,
+      "sign_wins_b": 27,
+      "sign_ties": 11,
+      "sign_p_two_sided": 1.2607715321656022e-7
+    },
+    "kill_diff_paired": {
+      "n_pairs": 120,
+      "mean_diff": 3.566666666666667,
+      "sd_diff": 5.177088071141783,
+      "ci95_low": 2.6308688554927615,
+      "ci95_high": 4.502464477840572,
+      "t_stat": 7.546882577967223,
+      "t_p_two_sided": 9.875679105109896e-12,
+      "cohens_dz": 0.6889329711325647,
+      "sign_wins_a": 82,
+      "sign_wins_b": 27,
+      "sign_ties": 11,
+      "sign_p_two_sided": 1.2607715321656022e-7
+    },
+    "behaviour_counts": {}
+  },
+  "team_vs_individual_paired_score": {
+    "n_pairs": 120,
+    "mean_diff": 0.8583333333333333,
+    "sd_diff": 4.167291269711136,
+    "ci95_low": 0.10506392877021287,
+    "ci95_high": 1.6116027378964537,
+    "t_stat": 2.2562787100689294,
+    "t_p_two_sided": 0.02587902424684113,
+    "cohens_dz": 0.20596912425390185,
+    "sign_wins_a": 66,
+    "sign_wins_b": 37,
+    "sign_ties": 17,
+    "sign_p_two_sided": 0.005535899104135119
+  },
+  "team_vs_individual_paired_kills": {
+    "n_pairs": 120,
+    "mean_diff": 0.8583333333333333,
+    "sd_diff": 4.167291269711136,
+    "ci95_low": 0.10506392877021287,
+    "ci95_high": 1.6116027378964537,
+    "t_stat": 2.2562787100689294,
+    "t_p_two_sided": 0.02587902424684113,
+    "cohens_dz": 0.20596912425390185,
+    "sign_wins_a": 66,
+    "sign_wins_b": 37,
+    "sign_ties": 17,
+    "sign_p_two_sided": 0.005535899104135119
+  },
+  "matchups": [
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "cs2_proxy_expert",
+      "episodes": 24,
+      "wins_a": 6,
+      "draws": 6,
+      "wins_b": 12,
+      "team_win_rate": {
+        "successes": 9.0,
+        "n": 24,
+        "rate": 0.375,
+        "ci95_low": 0.21159367559548778,
+        "ci95_high": 0.5729003755732572
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 0.927783929714077,
+        "sd": 0.3431682099837229,
+        "ci95_low": 0.782877109518042,
+        "ci95_high": 1.072690749910112
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.9166666666666665,
+        "sd": 1.2993867003711594,
+        "ci95_low": 2.3679853218394937,
+        "ci95_high": 3.4653480114938393
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.42429517748388573,
+        "sd": 0.3887659316282814,
+        "ci95_low": 0.26013418204822036,
+        "ci95_high": 0.5884561729195511
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.3060530557052557,
+        "sd": 0.17153243495863316,
+        "ci95_low": 0.2336214638875938,
+        "ci95_high": 0.3784846475229176
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9313775030932295,
+        "sd": 0.20156303482920082,
+        "ci95_low": 0.8462651366314657,
+        "ci95_high": 1.0164898695549933
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.36595933342256876,
+        "sd": 0.18705806620406387,
+        "ci95_low": 0.2869718608739432,
+        "ci95_high": 0.4449468059711943
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.001249387912715422,
+        "sd": 0.0016048695281068066,
+        "ci95_low": 0.0005717128443910598,
+        "ci95_high": 0.001927062981039784
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.6920525073926659,
+        "sd": 0.1121941849693545,
+        "ci95_low": 0.6446771908120127,
+        "ci95_high": 0.7394278239733191
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -0.9583333333333334,
+        "sd_diff": 2.404328825566352,
+        "ci95_low": -1.9735895099908758,
+        "ci95_high": 0.05692284332420916,
+        "t_stat": -1.9526677426198253,
+        "t_p_two_sided": 0.06313364270693186,
+        "cohens_dz": -0.3985866338842371,
+        "sign_wins_a": 6,
+        "sign_wins_b": 12,
+        "sign_ties": 6,
+        "sign_p_two_sided": 0.2378845214858261
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -0.9583333333333334,
+        "sd_diff": 2.404328825566352,
+        "ci95_low": -1.9735895099908758,
+        "ci95_high": 0.05692284332420916,
+        "t_stat": -1.9526677426198253,
+        "t_p_two_sided": 0.06313364270693186,
+        "cohens_dz": -0.3985866338842371,
+        "sign_wins_a": 6,
+        "sign_wins_b": 12,
+        "sign_ties": 6,
+        "sign_p_two_sided": 0.2378845214858261
+      },
+      "behaviour_counts": {
+        "TradeOnContact": 31170,
+        "HoldAngle": 76,
+        "BreakPushUtility": 147,
+        "RotateOnCallout": 24342,
+        "AvoidOverextend": 169,
+        "RetreatWhenOutnumbered": 365
+      }
+    },
+    {
+      "team_a": "squad_individual",
+      "team_b": "cs2_proxy_expert",
+      "episodes": 24,
+      "wins_a": 6,
+      "draws": 3,
+      "wins_b": 15,
+      "team_win_rate": {
+        "successes": 7.5,
+        "n": 24,
+        "rate": 0.3125,
+        "ci95_low": 0.1642653690706669,
+        "ci95_high": 0.5124757076824507
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 0.9873882665823456,
+        "sd": 0.5787548587266815,
+        "ci95_low": 0.7430022080512633,
+        "ci95_high": 1.2317743251134279
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.65625,
+        "sd": 1.4740739539585965,
+        "ci95_low": 2.0338049040161144,
+        "ci95_high": 3.2786950959838856
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.5373583509676946,
+        "sd": 0.47587088651915466,
+        "ci95_low": 0.336416261976906,
+        "ci95_high": 0.7383004399584832
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.32110142506139744,
+        "sd": 0.18618898446131396,
+        "ci95_low": 0.242480932518986,
+        "ci95_high": 0.3997219176038089
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9034413164894347,
+        "sd": 0.2046149927864291,
+        "ci95_low": 0.8170402248191939,
+        "ci95_high": 0.9898424081596755
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.272471799034299,
+        "sd": 0.21199947479112116,
+        "ci95_low": 0.18295252282666913,
+        "ci95_high": 0.3619910752419289
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0007570121085032897,
+        "sd": 0.0016592065188940767,
+        "ci95_low": 0.00005639260556950388,
+        "ci95_high": 0.0014576316114370755
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.4754132029374149,
+        "sd": 0.08506163723893118,
+        "ci95_low": 0.43949492433711335,
+        "ci95_high": 0.5113314815377165
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -1.1666666666666667,
+        "sd_diff": 3.383677786420989,
+        "ci95_low": -2.5954644816550667,
+        "ci95_high": 0.26213114832173323,
+        "t_stat": -1.6891313024634955,
+        "t_p_two_sided": 0.10470723279780668,
+        "cohens_dz": -0.34479248329986023,
+        "sign_wins_a": 6,
+        "sign_wins_b": 15,
+        "sign_ties": 3,
+        "sign_p_two_sided": 0.07835388183654211
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -1.1666666666666667,
+        "sd_diff": 3.383677786420989,
+        "ci95_low": -2.5954644816550667,
+        "ci95_high": 0.26213114832173323,
+        "t_stat": -1.6891313024634955,
+        "t_p_two_sided": 0.10470723279780668,
+        "cohens_dz": -0.34479248329986023,
+        "sign_wins_a": 6,
+        "sign_wins_b": 15,
+        "sign_ties": 3,
+        "sign_p_two_sided": 0.07835388183654211
+      },
+      "behaviour_counts": {}
+    },
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "cs2_proxy_hard",
+      "episodes": 24,
+      "wins_a": 24,
+      "draws": 0,
+      "wins_b": 0,
+      "team_win_rate": {
+        "successes": 24.0,
+        "n": 24,
+        "rate": 1.0,
+        "ci95_low": 0.8620237953250198,
+        "ci95_high": 1.0
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 3.2560515873015867,
+        "sd": 1.606864860423594,
+        "ci95_low": 2.5775339663955803,
+        "ci95_high": 3.934569208207593
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 1.09375,
+        "sd": 0.6908269304435714,
+        "ci95_low": 0.8020401886479709,
+        "ci95_high": 1.3854598113520291
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.6631803676792624,
+        "sd": 0.5286689509270429,
+        "ci95_low": 0.439943673875821,
+        "ci95_high": 0.8864170614827037
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.37512427344536037,
+        "sd": 0.24887679777873736,
+        "ci95_low": 0.27003311308292755,
+        "ci95_high": 0.4802154338077932
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9642764419727574,
+        "sd": 0.03792422743636265,
+        "ci95_low": 0.9482624900788591,
+        "ci95_high": 0.9802903938666557
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.3915178571428572,
+        "sd": 0.27059079247417717,
+        "ci95_low": 0.27725770666557953,
+        "ci95_high": 0.5057780076201348
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0024919359918787044,
+        "sd": 0.0031792285045047185,
+        "ci95_low": 0.0011494692951930594,
+        "ci95_high": 0.0038344026885643494
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.682227400447233,
+        "sd": 0.07938693943016914,
+        "ci95_low": 0.6487053298613046,
+        "ci95_high": 0.7157494710331613
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 9.791666666666666,
+        "sd_diff": 5.421207684051884,
+        "ci95_low": 7.5024978443112085,
+        "ci95_high": 12.080835489022125,
+        "t_stat": 8.848429524406466,
+        "t_p_two_sided": 7.293464752449099e-9,
+        "cohens_dz": 1.8061781133144563,
+        "sign_wins_a": 24,
+        "sign_wins_b": 0,
+        "sign_ties": 0,
+        "sign_p_two_sided": 1.1920928955078144e-7
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 9.791666666666666,
+        "sd_diff": 5.421207684051884,
+        "ci95_low": 7.5024978443112085,
+        "ci95_high": 12.080835489022125,
+        "t_stat": 8.848429524406466,
+        "t_p_two_sided": 7.293464752449099e-9,
+        "cohens_dz": 1.8061781133144563,
+        "sign_wins_a": 24,
+        "sign_wins_b": 0,
+        "sign_ties": 0,
+        "sign_p_two_sided": 1.1920928955078144e-7
+      },
+      "behaviour_counts": {
+        "HoldAngle": 151,
+        "BreakPushUtility": 389,
+        "TradeOnContact": 13748,
+        "RotateOnCallout": 32325,
+        "RetreatWhenOutnumbered": 576,
+        "AvoidOverextend": 333
+      }
+    },
+    {
+      "team_a": "squad_individual",
+      "team_b": "cs2_proxy_hard",
+      "episodes": 24,
+      "wins_a": 23,
+      "draws": 1,
+      "wins_b": 0,
+      "team_win_rate": {
+        "successes": 23.5,
+        "n": 24,
+        "rate": 0.9791666666666666,
+        "ci95_low": 0.8282849931828841,
+        "ci95_high": 0.9978211440035935
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 2.8015542328042335,
+        "sd": 1.7082437919504752,
+        "ci95_low": 2.0802281635191404,
+        "ci95_high": 3.5228803020893267
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 1.1979166666666667,
+        "sd": 0.7408102448269596,
+        "ci95_low": 0.8851008118658605,
+        "ci95_high": 1.510732521467473
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.6200035872894567,
+        "sd": 0.5002016465191204,
+        "ci95_low": 0.40878754820079877,
+        "ci95_high": 0.8312196263781146
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.33698988502312344,
+        "sd": 0.22572715179532346,
+        "ci95_low": 0.24167393544807542,
+        "ci95_high": 0.43230583459817146
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.8901165078453549,
+        "sd": 0.20083130799737411,
+        "ci95_low": 0.8053131216602233,
+        "ci95_high": 0.9749198940304865
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.2414517195767196,
+        "sd": 0.20429801438892004,
+        "ci95_low": 0.1551844757697645,
+        "ci95_high": 0.3277189633836747
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0009580232550447525,
+        "sd": 0.0021409480053543673,
+        "ci95_low": 0.000053982733122106804,
+        "ci95_high": 0.0018620637769673981
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.46518159278069365,
+        "sd": 0.07887212780869035,
+        "ci95_low": 0.43187690746792917,
+        "ci95_high": 0.49848627809345813
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 8.458333333333334,
+        "sd_diff": 4.680943482254189,
+        "ci95_low": 6.481749792675584,
+        "ci95_high": 10.434916873991083,
+        "t_stat": 8.852318264293014,
+        "t_p_two_sided": 7.236059191497948e-9,
+        "cohens_dz": 1.8069718990198271,
+        "sign_wins_a": 23,
+        "sign_wins_b": 0,
+        "sign_ties": 1,
+        "sign_p_two_sided": 2.3841857910156245e-7
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 8.458333333333334,
+        "sd_diff": 4.680943482254189,
+        "ci95_low": 6.481749792675584,
+        "ci95_high": 10.434916873991083,
+        "t_stat": 8.852318264293014,
+        "t_p_two_sided": 7.236059191497948e-9,
+        "cohens_dz": 1.8069718990198271,
+        "sign_wins_a": 23,
+        "sign_wins_b": 0,
+        "sign_ties": 1,
+        "sign_p_two_sided": 2.3841857910156245e-7
+      },
+      "behaviour_counts": {}
+    },
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "native_autobhop",
+      "episodes": 24,
+      "wins_a": 13,
+      "draws": 6,
+      "wins_b": 5,
+      "team_win_rate": {
+        "successes": 16.0,
+        "n": 24,
+        "rate": 0.6666666666666666,
+        "ci95_low": 0.46706316838131745,
+        "ci95_high": 0.8202780967270223
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 1.1288147616272617,
+        "sd": 0.39542588711831245,
+        "ci95_low": 0.9618415215120752,
+        "ci95_high": 1.2957880017424481
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.3229166666666665,
+        "sd": 1.109443570548716,
+        "ci95_low": 1.8544410464955114,
+        "ci95_high": 2.7913922868378216
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.4462170655421291,
+        "sd": 0.3723216161563679,
+        "ci95_low": 0.28899987607686084,
+        "ci95_high": 0.6034342550073973
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.3030451224415187,
+        "sd": 0.16519154098462094,
+        "ci95_low": 0.23329104781875631,
+        "ci95_high": 0.3727991970642811
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9159021943627259,
+        "sd": 0.21094114612519235,
+        "ci95_low": 0.8268298099045075,
+        "ci95_high": 1.0049745788209443
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.36928678959928957,
+        "sd": 0.2414026269172878,
+        "ci95_low": 0.2673516859508102,
+        "ci95_high": 0.4712218932477689
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.001216002601738631,
+        "sd": 0.002044233861006825,
+        "ci95_low": 0.00035280076684368936,
+        "ci95_high": 0.0020792044366335725
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.6775629446253149,
+        "sd": 0.1190437042909391,
+        "ci95_low": 0.6272953378036478,
+        "ci95_high": 0.7278305514469819
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 1.8333333333333333,
+        "sd_diff": 3.031238327334466,
+        "ci95_low": 0.553357232717197,
+        "ci95_high": 3.1133094339494694,
+        "t_stat": 2.9629680745370086,
+        "t_p_two_sided": 0.0069696489866887534,
+        "cohens_dz": 0.6048133255643688,
+        "sign_wins_a": 13,
+        "sign_wins_b": 5,
+        "sign_ties": 6,
+        "sign_p_two_sided": 0.09625244140676889
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 1.8333333333333333,
+        "sd_diff": 3.031238327334466,
+        "ci95_low": 0.553357232717197,
+        "ci95_high": 3.1133094339494694,
+        "t_stat": 2.9629680745370086,
+        "t_p_two_sided": 0.0069696489866887534,
+        "cohens_dz": 0.6048133255643688,
+        "sign_wins_a": 13,
+        "sign_wins_b": 5,
+        "sign_ties": 6,
+        "sign_p_two_sided": 0.09625244140676889
+      },
+      "behaviour_counts": {
+        "RetreatWhenOutnumbered": 429,
+        "TradeOnContact": 22796,
+        "BreakPushUtility": 139,
+        "AvoidOverextend": 303,
+        "HoldAngle": 58,
+        "RotateOnCallout": 27665
+      }
+    },
+    {
+      "team_a": "squad_individual",
+      "team_b": "native_autobhop",
+      "episodes": 24,
+      "wins_a": 13,
+      "draws": 3,
+      "wins_b": 8,
+      "team_win_rate": {
+        "successes": 14.5,
+        "n": 24,
+        "rate": 0.6041666666666666,
+        "ci95_low": 0.40757591656472336,
+        "ci95_high": 0.7720123741279891
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 1.1188521547896548,
+        "sd": 0.5348335218684366,
+        "ci95_low": 0.8930123982694409,
+        "ci95_high": 1.3446919113098688
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.2395833333333335,
+        "sd": 1.1118902008924172,
+        "ci95_low": 1.770074594671052,
+        "ci95_high": 2.709092071995615
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.525849866650335,
+        "sd": 0.44445441183108203,
+        "ci95_low": 0.3381737542750194,
+        "ci95_high": 0.7135259790256505
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.31707210471163444,
+        "sd": 0.17013130176864238,
+        "ci95_low": 0.24523215789291436,
+        "ci95_high": 0.3889120515303545
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.8858572019785118,
+        "sd": 0.20259908436565094,
+        "ci95_low": 0.8003073513922725,
+        "ci95_high": 0.9714070525647511
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.3283506424131424,
+        "sd": 0.26105503299939076,
+        "ci95_low": 0.2181170787333745,
+        "ci95_high": 0.43858420609291027
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.001887504217216578,
+        "sd": 0.0034841717255477698,
+        "ci95_low": 0.00041627165231784553,
+        "ci95_high": 0.00335873678211531
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.48114416344359956,
+        "sd": 0.08913020283771984,
+        "ci95_low": 0.44350788507954536,
+        "ci95_high": 0.5187804418076537
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 1.0416666666666667,
+        "sd_diff": 3.617339481930917,
+        "ci95_low": -0.4857975524725251,
+        "ci95_high": 2.5691308858058584,
+        "t_stat": 1.4107339541364465,
+        "t_p_two_sided": 0.1717060505722272,
+        "cohens_dz": 0.28796486253776504,
+        "sign_wins_a": 13,
+        "sign_wins_b": 8,
+        "sign_ties": 3,
+        "sign_p_two_sided": 0.38331031799674176
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 1.0416666666666667,
+        "sd_diff": 3.617339481930917,
+        "ci95_low": -0.4857975524725251,
+        "ci95_high": 2.5691308858058584,
+        "t_stat": 1.4107339541364465,
+        "t_p_two_sided": 0.1717060505722272,
+        "cohens_dz": 0.28796486253776504,
+        "sign_wins_a": 13,
+        "sign_wins_b": 8,
+        "sign_ties": 3,
+        "sign_p_two_sided": 0.38331031799674176
+      },
+      "behaviour_counts": {}
+    },
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "greedy_walk_baseline",
+      "episodes": 24,
+      "wins_a": 16,
+      "draws": 4,
+      "wins_b": 4,
+      "team_win_rate": {
+        "successes": 18.0,
+        "n": 24,
+        "rate": 0.75,
+        "ci95_low": 0.55100555994846,
+        "ci95_high": 0.8800063377140499
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 1.4209497576225518,
+        "sd": 0.9267129140932087,
+        "ci95_low": 1.029634310244085,
+        "ci95_high": 1.8122652050010186
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.2291666666666665,
+        "sd": 1.224559962373944,
+        "ci95_low": 1.7120817936377777,
+        "ci95_high": 2.7462515396955554
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.459653057257483,
+        "sd": 0.4679383660249826,
+        "ci95_low": 0.26206056851377113,
+        "ci95_high": 0.6572455460011949
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.3131129992470966,
+        "sd": 0.18583768756344418,
+        "ci95_low": 0.234640845959121,
+        "ci95_high": 0.39158515253507226
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9272328042720662,
+        "sd": 0.20020847381178986,
+        "ci95_low": 0.8426924171606154,
+        "ci95_high": 1.011773191383517
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.41210738131694025,
+        "sd": 0.24571345770112127,
+        "ci95_low": 0.308351978575727,
+        "ci95_high": 0.5158627840581536
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0011992495147225563,
+        "sd": 0.0018000581384119726,
+        "ci95_low": 0.00043915375580116554,
+        "ci95_high": 0.0019593452736439473
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.6866667953831636,
+        "sd": 0.11460472642406946,
+        "ci95_low": 0.6382735992699918,
+        "ci95_high": 0.7350599914963353
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 3.0416666666666665,
+        "sd_diff": 4.563362286989587,
+        "ci95_low": 1.1147331711615562,
+        "ci95_high": 4.968600162171777,
+        "t_stat": 3.265369187192259,
+        "t_p_two_sided": 0.0034019999572727764,
+        "cohens_dz": 0.6665406942023069,
+        "sign_wins_a": 16,
+        "sign_wins_b": 4,
+        "sign_ties": 4,
+        "sign_p_two_sided": 0.011817932128968024
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 3.0416666666666665,
+        "sd_diff": 4.563362286989587,
+        "ci95_low": 1.1147331711615562,
+        "ci95_high": 4.968600162171777,
+        "t_stat": 3.265369187192259,
+        "t_p_two_sided": 0.0034019999572727764,
+        "cohens_dz": 0.6665406942023069,
+        "sign_wins_a": 16,
+        "sign_wins_b": 4,
+        "sign_ties": 4,
+        "sign_p_two_sided": 0.011817932128968024
+      },
+      "behaviour_counts": {
+        "BreakPushUtility": 119,
+        "HoldAngle": 97,
+        "RotateOnCallout": 25233,
+        "TradeOnContact": 23697,
+        "RetreatWhenOutnumbered": 540,
+        "AvoidOverextend": 364
+      }
+    },
+    {
+      "team_a": "squad_individual",
+      "team_b": "greedy_walk_baseline",
+      "episodes": 24,
+      "wins_a": 19,
+      "draws": 2,
+      "wins_b": 3,
+      "team_win_rate": {
+        "successes": 20.0,
+        "n": 24,
+        "rate": 0.8333333333333334,
+        "ci95_low": 0.6414692935030095,
+        "ci95_high": 0.9332132367136705
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 1.425551184926185,
+        "sd": 0.8320960474198457,
+        "ci95_low": 1.0741888243654032,
+        "ci95_high": 1.776913545486967
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 1.9270833333333333,
+        "sd": 1.0174541082126705,
+        "ci95_low": 1.4974513475398834,
+        "ci95_high": 2.356715319126783
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.5578596135762354,
+        "sd": 0.45935377924949283,
+        "ci95_low": 0.36389206775014443,
+        "ci95_high": 0.7518271594023263
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.3302984919786616,
+        "sd": 0.22256085385093496,
+        "ci95_low": 0.23631954901893015,
+        "ci95_high": 0.4242774349383931
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.8956407433696904,
+        "sd": 0.19974454853408596,
+        "ci95_low": 0.8112962541731537,
+        "ci95_high": 0.979985232566227
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.26842659655159656,
+        "sd": 0.23067371564849848,
+        "ci95_low": 0.1710219021044806,
+        "ci95_high": 0.36583129099871253
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0019328906894732082,
+        "sd": 0.0038893078502244085,
+        "ci95_low": 0.00029058462223514013,
+        "ci95_high": 0.003575196756711276
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.4720876087178056,
+        "sd": 0.08619649401000298,
+        "ci95_low": 0.4356901234739698,
+        "ci95_high": 0.5084850939616414
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 3.1666666666666665,
+        "sd_diff": 3.2925035626624504,
+        "ci95_low": 1.776368241960712,
+        "ci95_high": 4.556965091372621,
+        "t_stat": 4.711744343590628,
+        "t_p_two_sided": 0.00009548331178832871,
+        "cohens_dz": 0.9617807866868253,
+        "sign_wins_a": 19,
+        "sign_wins_b": 3,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.0008554458618201776
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 3.1666666666666665,
+        "sd_diff": 3.2925035626624504,
+        "ci95_low": 1.776368241960712,
+        "ci95_high": 4.556965091372621,
+        "t_stat": 4.711744343590628,
+        "t_p_two_sided": 0.00009548331178832871,
+        "cohens_dz": 0.9617807866868253,
+        "sign_wins_a": 19,
+        "sign_wins_b": 3,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.0008554458618201776
+      },
+      "behaviour_counts": {}
+    },
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "simbots_pro_nn",
+      "episodes": 24,
+      "wins_a": 23,
+      "draws": 1,
+      "wins_b": 0,
+      "team_win_rate": {
+        "successes": 23.5,
+        "n": 24,
+        "rate": 0.9791666666666666,
+        "ci95_low": 0.8282849931828841,
+        "ci95_high": 0.9978211440035935
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 5.395833333333333,
+        "sd": 3.694169743882698,
+        "ci95_low": 3.8359266307986397,
+        "ci95_high": 6.955740035868026
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 0.5729166666666666,
+        "sd": 0.3082133530762299,
+        "ci95_low": 0.4427699466708002,
+        "ci95_high": 0.7030633866625331
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.6460398341858762,
+        "sd": 0.3699150662570307,
+        "ci95_low": 0.489838838771836,
+        "ci95_high": 0.8022408295999164
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.2924693457943082,
+        "sd": 0.090841989512797,
+        "ci95_low": 0.25411024533682314,
+        "ci95_high": 0.3308284462517933
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.932289527314842,
+        "sd": 0.20112990800436065,
+        "ci95_low": 0.8473600537583744,
+        "ci95_high": 1.0172190008713098
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.4791666666666667,
+        "sd": 0.35969156137400765,
+        "ci95_low": 0.327282666652427,
+        "ci95_high": 0.6310506666809064
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.00308326958761437,
+        "sd": 0.004989634282656316,
+        "ci95_low": 0.0009763377192016599,
+        "ci95_high": 0.00519020145602708
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.680039827832601,
+        "sd": 0.12356979539460859,
+        "ci95_low": 0.6278610257117498,
+        "ci95_high": 0.7322186299534521
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 8.416666666666666,
+        "sd_diff": 4.577037837108061,
+        "ci95_low": 6.483958508985845,
+        "ci95_high": 10.349374824347487,
+        "t_stat": 9.00868177286092,
+        "t_p_two_sided": 5.27498202816998e-9,
+        "cohens_dz": 1.8388894665517168,
+        "sign_wins_a": 23,
+        "sign_wins_b": 0,
+        "sign_ties": 1,
+        "sign_p_two_sided": 2.3841857910156245e-7
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 8.416666666666666,
+        "sd_diff": 4.577037837108061,
+        "ci95_low": 6.483958508985845,
+        "ci95_high": 10.349374824347487,
+        "t_stat": 9.00868177286092,
+        "t_p_two_sided": 5.27498202816998e-9,
+        "cohens_dz": 1.8388894665517168,
+        "sign_wins_a": 23,
+        "sign_wins_b": 0,
+        "sign_ties": 1,
+        "sign_p_two_sided": 2.3841857910156245e-7
+      },
+      "behaviour_counts": {
+        "AvoidOverextend": 413,
+        "BreakPushUtility": 248,
+        "HoldAngle": 72,
+        "RetreatWhenOutnumbered": 382,
+        "TradeOnContact": 7152,
+        "RotateOnCallout": 34905
+      }
+    },
+    {
+      "team_a": "squad_individual",
+      "team_b": "simbots_pro_nn",
+      "episodes": 24,
+      "wins_a": 21,
+      "draws": 2,
+      "wins_b": 1,
+      "team_win_rate": {
+        "successes": 22.0,
+        "n": 24,
+        "rate": 0.9166666666666666,
+        "ci95_low": 0.7415119780678932,
+        "ci95_high": 0.9768411847029566
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 2.8125,
+        "sd": 1.6621769236768584,
+        "ci95_low": 2.1106262086465835,
+        "ci95_high": 3.5143737913534165
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 0.90625,
+        "sd": 0.4222899529326101,
+        "ci95_low": 0.7279330915570522,
+        "ci95_high": 1.0845669084429477
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.7548996853174281,
+        "sd": 0.42465837176430254,
+        "ci95_low": 0.5755826841158613,
+        "ci95_high": 0.9342166865189949
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.2889354164386287,
+        "sd": 0.1077452241307003,
+        "ci95_low": 0.24343872599393562,
+        "ci95_high": 0.33443210688332176
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.8914794392938257,
+        "sd": 0.2038966301450924,
+        "ci95_low": 0.8053816847133132,
+        "ci95_high": 0.9775771938743382
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.24791666666666667,
+        "sd": 0.24223758150567762,
+        "ci95_low": 0.14562899360501996,
+        "ci95_high": 0.3502043397283134
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0008663981378604911,
+        "sd": 0.0026751599197641354,
+        "ci95_low": -0.00026321965950858227,
+        "ci95_high": 0.0019960159352295647
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.466897205400802,
+        "sd": 0.08529268310379515,
+        "ci95_low": 0.43088136496166207,
+        "ci95_high": 0.5029130458399419
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 6.333333333333333,
+        "sd_diff": 4.269881035575934,
+        "ci95_low": 4.530325754309597,
+        "ci95_high": 8.136340912357069,
+        "t_stat": 7.266448366299412,
+        "t_p_two_sided": 2.143763333213463e-7,
+        "cohens_dz": 1.4832575616428327,
+        "sign_wins_a": 21,
+        "sign_wins_b": 1,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.000010967254638688534
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": 6.333333333333333,
+        "sd_diff": 4.269881035575934,
+        "ci95_low": 4.530325754309597,
+        "ci95_high": 8.136340912357069,
+        "t_stat": 7.266448366299412,
+        "t_p_two_sided": 2.143763333213463e-7,
+        "cohens_dz": 1.4832575616428327,
+        "sign_wins_a": 21,
+        "sign_wins_b": 1,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.000010967254638688534
+      },
+      "behaviour_counts": {}
+    },
+    {
+      "team_a": "squad_coordinated",
+      "team_b": "squad_individual",
+      "episodes": 24,
+      "wins_a": 9,
+      "draws": 2,
+      "wins_b": 13,
+      "team_win_rate": {
+        "successes": 10.0,
+        "n": 24,
+        "rate": 0.4166666666666667,
+        "ci95_low": 0.24467602609811764,
+        "ci95_high": 0.6116533413477124
+      },
+      "team_kd": {
+        "n": 24,
+        "mean": 0.9752055814555813,
+        "sd": 0.3677743324055131,
+        "ci95_low": 0.8199085361344828,
+        "ci95_high": 1.1305026267766798
+      },
+      "deaths_per_member": {
+        "n": 24,
+        "mean": 2.1458333333333335,
+        "sd": 0.9609683371097804,
+        "ci95_low": 1.7400531299565274,
+        "ci95_high": 2.5516135367101396
+      },
+      "contribution_spread_cv": {
+        "n": 24,
+        "mean": 0.49040475522029464,
+        "sd": 0.36320573323044203,
+        "ci95_low": 0.3370368547323996,
+        "ci95_high": 0.6437726557081898
+      },
+      "team_damage_concentration": {
+        "n": 24,
+        "mean": 0.3907032594886131,
+        "sd": 0.1767068054114229,
+        "ci95_low": 0.31608672877796445,
+        "ci95_high": 0.4653197901992618
+      },
+      "focus_fire_hit_rate": {
+        "n": 24,
+        "mean": 0.9440826544488342,
+        "sd": 0.06685953441338208,
+        "ci95_low": 0.9158504282409051,
+        "ci95_high": 0.9723148806567633
+      },
+      "trade_success_rate": {
+        "n": 24,
+        "mean": 0.3275230556480556,
+        "sd": 0.16548854957265907,
+        "ci95_low": 0.25764356564935975,
+        "ci95_high": 0.3974025456467515
+      },
+      "claim_violation_rate": {
+        "n": 24,
+        "mean": 0.0012763660936409578,
+        "sd": 0.002385653687370628,
+        "ci95_low": 0.0002689957141345915,
+        "ci95_high": 0.002283736473147324
+      },
+      "objective_hold_rate": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "objective_captures_per_ep": {
+        "n": 24,
+        "mean": 0.0,
+        "sd": 0.0,
+        "ci95_low": 0.0,
+        "ci95_high": 0.0
+      },
+      "coordination_score": {
+        "n": 24,
+        "mean": 0.6750843878523217,
+        "sd": 0.05843212143736751,
+        "ci95_low": 0.6504107360732158,
+        "ci95_high": 0.6997580396314277
+      },
+      "score_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -0.375,
+        "sd_diff": 1.636871352943461,
+        "ci95_low": -1.0661882159372196,
+        "ci95_high": 0.31618821593721946,
+        "t_stat": -1.1223345706330772,
+        "t_p_two_sided": 0.2733004786243117,
+        "cohens_dz": -0.22909558489472373,
+        "sign_wins_a": 9,
+        "sign_wins_b": 13,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.5234670639093558
+      },
+      "kill_diff_paired": {
+        "n_pairs": 24,
+        "mean_diff": -0.375,
+        "sd_diff": 1.636871352943461,
+        "ci95_low": -1.0661882159372196,
+        "ci95_high": 0.31618821593721946,
+        "t_stat": -1.1223345706330772,
+        "t_p_two_sided": 0.2733004786243117,
+        "cohens_dz": -0.22909558489472373,
+        "sign_wins_a": 9,
+        "sign_wins_b": 13,
+        "sign_ties": 2,
+        "sign_p_two_sided": 0.5234670639093558
+      },
+      "behaviour_counts": {
+        "RetreatWhenOutnumbered": 276,
+        "BreakPushUtility": 96,
+        "HoldAngle": 53,
+        "AvoidOverextend": 253,
+        "RotateOnCallout": 28004,
+        "TradeOnContact": 23628
+      }
+    }
+  ]
+}
