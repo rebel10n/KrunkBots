@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh the published Cloudflare WARP egress IP every 10 minutes
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=10min
+# Cloudflare rotates the egress IP when a tunnel reconnects, so the published
+# value is refreshed often enough to follow it.
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

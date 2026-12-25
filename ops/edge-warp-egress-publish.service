@@ -1,0 +1,14 @@
+[Unit]
+Description=Publish this box's live Cloudflare WARP egress IP into the holyWisp edge config
+Documentation=man:systemd.service(5)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# The probe needs the routing marks to select the tunnel, and the write needs
+# the holyWisp snippet directory.
+ExecStart=/usr/local/sbin/edge-warp-egress-publish --site krunk.io
+# A failed probe is not a failed unit: the publisher falls back to $remote_addr
+# and the traffic keeps working. Only a real write error fails.
+SuccessExitStatus=0
