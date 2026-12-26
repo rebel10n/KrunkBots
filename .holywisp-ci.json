@@ -1,0 +1,18 @@
+{
+  "steps": [
+    "lint",
+    "build",
+    "test"
+  ],
+  "targets": [
+    "linux-x64"
+  ],
+  "defaultBranch": "main",
+  "autoShip": false,
+  "sandbox": true,
+  "commands": {
+    "lint": "cargo check --manifest-path crates/kr_bot_core/Cargo.toml && cargo check --manifest-path crates/kr_rl_env/Cargo.toml && cc -std=c11 -fsyntax-only -Wall -Wextra -Werror -I c -I include c/tactical_planner.c c/kn_game_adapter.c c/kn_match_memory.c c/kn_tool_bus.c",
+    "build": "make -C c -j$(nproc) all && cargo build --release --manifest-path crates/kr_bot_core/Cargo.toml && cargo build --release --manifest-path crates/kr_rl_env/Cargo.toml && make -C c kn_krunker_policy",
+    "test": "make -C c check && cargo test --manifest-path crates/kr_bot_core/Cargo.toml && cargo test --manifest-path crates/kr_rl_env/Cargo.toml"
+  }
+}
