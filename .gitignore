@@ -57,6 +57,9 @@ rclone.conf
 cookies.txt
 session.json
 sessions/
+kn_session.env
+kn_session.env.tmp
+*.session.env
 
 # Files containing personal account email references (kept local only)
 docs/dataset_pipeline.md
