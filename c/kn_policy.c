@@ -271,6 +271,7 @@ struct kn_policy_ctx {
     int nav_stuck_anchor_valid;
     double nav_escape_s;
     double nav_escape_yaw;
+    int nav_escape_count;
     double prev_look_yaw;
     double nav_prev_wp[3];
     int nav_prev_wp_valid;
@@ -1808,8 +1809,14 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             if (ctx->nav_stuck_window_s >= KN_NAV_STUCK_WINDOW_S) {
                 double disp = hypot(self->x - ctx->nav_stuck_anchor[0],
                                     self->z - ctx->nav_stuck_anchor[2]);
+                if (disp > 8.0) {
+                    ctx->nav_escape_count = 0;
+                }
                 if (disp < KN_NAV_STUCK_DISP) {
                     nav_stuck_fired = 1;
+                    ctx->nav_escape_count++;
+                    ctx->clear_active = 0;
+                    ctx->clear_timer_s = 0.0;
                     /* Penalize stuck cell for 10s so A* routes around it. */
                     if (ctx->pen_count < KN_PEN_MAX) {
                         ctx->pen_pts[ctx->pen_count][0] = self->x;
@@ -1819,21 +1826,28 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                         ctx->pen_count++;
                     }
                     ctx->nav_repath_s = 0.0;
-                    ctx->nav_escape_s = 0.65;
-                    /* Pick widest open ray (up to 45u) for immediate escape. */
-                    if (map) {
-                        double orig[3] = {
+                    ctx->nav_escape_s = 0.75;
+                    /* Repeated snags reverse straight out of tight corners. */
+                    if (ctx->nav_escape_count >= 2) {
+                        double side = (ctx->nav_escape_count & 1) ? 0.6 : -0.6;
+                        ctx->nav_escape_yaw = wrap_pi(ctx->want_yaw + KN_PI + side);
+                    } else if (map) {
+                        /* Pick widest open ray at BOTH eye and knee height. */
+                        double orig_eye[3] = {
                             self->x,
                             self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
                             self->z,
                         };
+                        double orig_knee[3] = {self->x, self->y + 3.5, self->z};
                         double best_d = -1.0;
-                        double best_yaw = wrap_pi(ctx->want_yaw + 1.57);
+                        double best_yaw = wrap_pi(ctx->want_yaw + KN_PI);
                         for (int ri = 0; ri < 8; ri++) {
                             double a = ctx->want_yaw + (double)ri * (KN_PI / 4.0);
                             double dvec[3] = {-sin(a), 0.0, -cos(a)};
-                            double rd = kn_map_ray_distance(map, orig, dvec, 45.0);
-                            if (ri == 0) rd *= 0.4; /* bias away from wall directly ahead */
+                            double e_rd = kn_map_ray_distance(map, orig_eye, dvec, 45.0);
+                            double k_rd = kn_map_ray_distance(map, orig_knee, dvec, 45.0);
+                            double rd = (e_rd < k_rd) ? e_rd : k_rd;
+                            if (ri == 0 || ri == 1 || ri == 7) rd *= 0.25;
                             if (rd > best_d) {
                                 best_d = rd;
                                 best_yaw = wrap_pi(a);
@@ -1841,7 +1855,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                         }
                         ctx->nav_escape_yaw = best_yaw;
                     } else {
-                        ctx->nav_escape_yaw = wrap_pi(ctx->want_yaw + 1.57);
+                        ctx->nav_escape_yaw = wrap_pi(ctx->want_yaw + KN_PI);
                     }
                 }
                 ctx->nav_stuck_anchor[0] = self->x;
@@ -1956,7 +1970,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             look_yaw = ctx->nav_escape_yaw;
             look_pitch = 0.0;
             have_steer = 1;
-            if (nav_stuck_fired || self->on_ground) jump = 1;
+            if (nav_stuck_fired || ctx->nav_escape_s > 0.55 || self->on_ground) jump = 1;
         } else if (ctx->nav_path_idx < ctx->nav_path_len) {
             /* Multi-waypoint LOS string-pulling: cut corners cleanly at body width. */
             int pull_idx = kn_nav_string_pull_idx(map, self->x, self->y, self->z,
@@ -2041,7 +2055,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             ctx->clear_timer_s -= dt;
             if (ctx->clear_timer_s < 0.0) ctx->clear_timer_s = 0.0;
         }
-        if (map && *out_move_dir >= 0 && self->on_ground) {
+        if (map && *out_move_dir >= 0 && ctx->nav_escape_s <= 0.0) {
             double reach = 6.0 + hspd * 0.16;
             if (reach > 18.0) reach = 18.0;
             double want_yaw_nav = have_steer ? steer_yaw

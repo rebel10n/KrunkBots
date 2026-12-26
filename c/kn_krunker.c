@@ -3476,8 +3476,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                         }
                     }
                 }
-                if (!st->self_dead && hypot(p->x - prev_vis_x, p->z - prev_vis_z) < 12.0 &&
-                    fabs(p->y - prev_vis_y) < 8.0) {
+                if (!st->self_dead && hypot(p->x - prev_vis_x, p->z - prev_vis_z) < 30.0 &&
+                    fabs(p->y - prev_vis_y) < 18.0) {
                     st->pred_corr_x = prev_vis_x - p->x;
                     st->pred_corr_y = prev_vis_y - p->y;
                     st->pred_corr_z = prev_vis_z - p->z;
@@ -5456,9 +5456,9 @@ static int run_session(KrConfig *cfg) {
                 }
                 last_state_ms = t_ms;
                 /* Decay visual reconciliation offset toward authoritative server pos. */
-                st.pred_corr_x *= 0.65;
-                st.pred_corr_y *= 0.65;
-                st.pred_corr_z *= 0.65;
+                st.pred_corr_x *= 0.78;
+                st.pred_corr_y *= 0.78;
+                st.pred_corr_z *= 0.78;
                 if (fabs(st.pred_corr_x) < 0.05) st.pred_corr_x = 0.0;
                 if (fabs(st.pred_corr_y) < 0.05) st.pred_corr_y = 0.0;
                 if (fabs(st.pred_corr_z) < 0.05) st.pred_corr_z = 0.0;
