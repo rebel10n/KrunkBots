@@ -93,9 +93,16 @@
  * the server cuts a session short, the fix is to resolve a DIFFERENT lobby,
  * which means asking the matchmaker for a different region. Without this a
  * bot that re-picks its egress but keeps its region gets handed the exact
- * same lobby again and is cut in exactly the same way. */
+ * same lobby again and is cut in exactly the same way.
+ *
+ * The list holds only regions the matchmaker answers without a challenge
+ * token. Measured live on 2026-12-26, same egress and same account for
+ * every region: us-nj, us-tx, au-syd, sgp, jb-hnd, de-fra and brz answer
+ * 400 {"error":"CaptchaRequired"}, while us-ca-sv, eu-fra, us-ca-lax,
+ * au-mel and uk-lon answer 200. A gated region burns a captcha attempt on
+ * every seek, so rotating into one is worse than staying put. */
 static const char *const KR_REGION_ROTATION[] = {
-    "us-ca-sv", "us-nj", "us-tx", "de-fra", "sgp", "brz", "jb-hnd", "au-syd", "as-mb", "me-bhn",
+    "us-ca-sv", "eu-fra", "us-ca-lax", "au-mel", "uk-lon",
 };
 #define KR_REGION_ROTATION_N     ((int)(sizeof(KR_REGION_ROTATION) / sizeof(KR_REGION_ROTATION[0])))
 
@@ -2679,7 +2686,7 @@ static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
 /* ------------------------------------------------------------------ */
 
 #define CTRL_SOCK_DIR "/var/lib/krunkbots/ctrl"
-#define CTRL_WATCHDOG_S 2.5
+#define CTRL_WATCHDOG_S 4.0
 #define CTRL_CHAT_MAX 70
 #define KN_PI 3.14159265358979323846
 #define KN_HALF_PI 1.57079632679489661923
