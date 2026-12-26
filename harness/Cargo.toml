@@ -10,3 +10,8 @@ kr-console = { path = "/home/dev/src/KrunkRust/engine/kr-console" }
 kr-bots = { path = "/home/dev/src/KrunkRust/engine/kr-bots" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rayon = "1.12"
+
+[[bin]]
+name = "offline_lobby_farm"
+path = "src/bin/offline_lobby_farm.rs"

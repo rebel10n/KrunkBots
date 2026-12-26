@@ -14,6 +14,7 @@ use kr_server::sim::{
 };
 use kr_server::simbots::{has_line_of_sight, SIM_PLAYER_ID_BASE};
 use metrics::{compute_metrics, ComputedMetrics, EpisodeTracker, ReferenceDistribution};
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 use sha256::sha256_file;
@@ -837,7 +838,8 @@ fn run_h2h_episode(
             (0usize, out_a.fired_this_tick),
             (1usize, out_b.fired_this_tick),
         ];
-        let mut pending_hits: Vec<(usize, usize, i32)> = Vec::with_capacity(2);
+        let mut pending_hits = [(0usize, 0usize, 0i32); 2];
+        let mut pending_len = 0usize;
         for (shooter_slot, fired) in shots {
             if !fired || !players[shooter_slot].alive {
                 continue;
@@ -868,7 +870,8 @@ fn run_h2h_episode(
             if let Some(hit) = resolve_hitscan_at(shooter_id, origin, dir, weapon, world, &players, None) {
                 if let Some(v_slot) = players.iter().position(|p| p.id == hit.target_id && p.alive) {
                     let dmg = hit.damage.max(0);
-                    pending_hits.push((shooter_slot, v_slot, dmg));
+                    pending_hits[pending_len] = (shooter_slot, v_slot, dmg);
+                    pending_len += 1;
                     if shooter_slot == 0 {
                         tr_a.record_shot(tick, true, dmg);
                     } else {
@@ -887,7 +890,7 @@ fn run_h2h_episode(
         }
 
         // Apply all pending hitscan damage and deaths simultaneously.
-        for (shooter_slot, v_slot, dmg) in pending_hits {
+        for &(shooter_slot, v_slot, dmg) in &pending_hits[..pending_len] {
             players[v_slot].health = (players[v_slot].health - dmg).max(0);
             if shooter_slot == 0 {
                 tr_a.damage_dealt += i64::from(dmg);
@@ -1512,126 +1515,150 @@ fn main() -> Result<(), String> {
     let mut pairwise: Vec<PairwiseCell> = Vec::new();
     let sides: &[bool] = if cfg.swap_sides { &[false, true] } else { &[false] };
 
+    let mut pairs: Vec<(AgentKind, AgentKind)> = Vec::new();
     for i in 0..cfg.agents.len() {
         for j in (i + 1)..cfg.agents.len() {
-            let a = cfg.agents[i];
-            let b = cfg.agents[j];
-            let mut p_wins_a = 0usize;
-            let mut p_wins_b = 0usize;
-            let mut p_draws = 0usize;
-            let mut p_kills_a = 0u32;
-            let mut p_kills_b = 0u32;
-            let mut score_diffs = Vec::new();
-            let mut kill_diffs = Vec::new();
-            let mut dmg_diffs = Vec::new();
+            pairs.push((cfg.agents[i], cfg.agents[j]));
+        }
+    }
+    let mut jobs: Vec<(usize, usize, u64, bool)> = Vec::with_capacity(
+        pairs.len() * loaded_maps.len() * cfg.seeds.len() * sides.len(),
+    );
+    for pair_idx in 0..pairs.len() {
+        for map_idx in 0..loaded_maps.len() {
+            for &seed in &cfg.seeds {
+                for &swapped in sides {
+                    jobs.push((pair_idx, map_idx, seed, swapped));
+                }
+            }
+        }
+    }
+    let job_results: Vec<(EpisodeTracker, EpisodeTracker, ComputedMetrics, ComputedMetrics)> = jobs
+        .par_iter()
+        .map(|&(pair_idx, map_idx, seed, swapped)| {
+            let (a, b) = pairs[pair_idx];
+            let world = &loaded_maps[map_idx].2;
+            let (tr_first, tr_second) = if !swapped {
+                run_h2h_episode(world, &weapon_table, a, b, seed, cfg.ticks, dt_s)
+            } else {
+                let (tb, ta) = run_h2h_episode(world, &weapon_table, b, a, seed, cfg.ticks, dt_s);
+                (ta, tb)
+            };
+            let m_a = compute_metrics(&tr_first, &reference);
+            let m_b = compute_metrics(&tr_second, &reference);
+            (tr_first, tr_second, m_a, m_b)
+        })
+        .collect();
 
-            for (split, map_name, world) in &loaded_maps {
-                for &seed in &cfg.seeds {
-                    for &swapped in sides {
-                        let (tr_first, tr_second) = if !swapped {
-                            run_h2h_episode(world, &weapon_table, a, b, seed, cfg.ticks, dt_s)
-                        } else {
-                            let (tb, ta) = run_h2h_episode(world, &weapon_table, b, a, seed, cfg.ticks, dt_s);
-                            (ta, tb)
-                        };
-                        let m_a = compute_metrics(&tr_first, &reference);
-                        let m_b = compute_metrics(&tr_second, &reference);
+    let jobs_per_pair = loaded_maps.len() * cfg.seeds.len() * sides.len();
+    for (pair_idx, &(a, b)) in pairs.iter().enumerate() {
+        let mut p_wins_a = 0usize;
+        let mut p_wins_b = 0usize;
+        let mut p_draws = 0usize;
+        let mut p_kills_a = 0u32;
+        let mut p_kills_b = 0u32;
+        let mut score_diffs = Vec::with_capacity(jobs_per_pair);
+        let mut kill_diffs = Vec::with_capacity(jobs_per_pair);
+        let mut dmg_diffs = Vec::with_capacity(jobs_per_pair);
 
-                        let (score_a, winner) = if tr_first.kills > tr_second.kills {
-                            p_wins_a += 1;
-                            (1.0, a.as_str().to_string())
-                        } else if tr_second.kills > tr_first.kills {
-                            p_wins_b += 1;
-                            (-1.0, b.as_str().to_string())
-                        } else {
-                            p_draws += 1;
-                            (0.0, "draw".to_string())
-                        };
-                        p_kills_a += tr_first.kills;
-                        p_kills_b += tr_second.kills;
-                        score_diffs.push(score_a);
-                        kill_diffs.push(f64::from(tr_first.kills) - f64::from(tr_second.kills));
-                        dmg_diffs.push((tr_first.damage_dealt - tr_second.damage_dealt) as f64);
+        let start = pair_idx * jobs_per_pair;
+        for offset in 0..jobs_per_pair {
+            let (_, map_idx, seed, swapped) = jobs[start + offset];
+            let (split, map_name, _) = &loaded_maps[map_idx];
+            let (tr_first, tr_second, m_a, m_b) = &job_results[start + offset];
 
-                        let is_train = split == "train";
-                        for (agent, tr, m, won, drew) in [
-                            (a, &tr_first, &m_a, tr_first.kills > tr_second.kills, tr_first.kills == tr_second.kills),
-                            (b, &tr_second, &m_b, tr_second.kills > tr_first.kills, tr_first.kills == tr_second.kills),
-                        ] {
-                            let acc = accums.get_mut(&agent).unwrap();
-                            acc.overall.merge_from(tr);
-                            if is_train {
-                                acc.train.merge_from(tr);
-                                acc.train_rounds += 1;
-                            } else {
-                                acc.heldout.merge_from(tr);
-                                acc.heldout_rounds += 1;
-                            }
-                            if won {
-                                acc.wins += 1;
-                                if is_train { acc.train_wins += 1; } else { acc.heldout_wins += 1; }
-                            } else if drew {
-                                acc.draws += 1;
-                                if is_train { acc.train_draws += 1; } else { acc.heldout_draws += 1; }
-                            } else {
-                                acc.losses += 1;
-                            }
-                            acc.ep_kd.push(m.kd_ratio);
-                            acc.ep_dmg.push(m.damage_per_round);
-                            acc.ep_top_spd.push(m.top_speed_ups);
-                            acc.ep_jump_err.push(m.jump_interval_error_ms);
-                            acc.ep_land_acc.push(m.landing_accuracy);
-                            acc.ep_imp.push(m.imperfection_rate);
-                            acc.ep_hl.push(m.human_likeness_score);
-                            acc.ep_ttfd.push(m.time_to_first_death_s);
-                            acc.ep_aim_acc.push(m.aim_accuracy);
-                            acc.ep_ttfc.push(m.time_to_first_contact_s);
-                            acc.ep_dmg_eng.push(m.damage_per_engagement);
-                            if m.died_in_episode {
-                                acc.ttfd_died += 1;
-                            } else {
-                                acc.ttfd_censored += 1;
-                            }
-                        }
+            let (score_a, winner) = if tr_first.kills > tr_second.kills {
+                p_wins_a += 1;
+                (1.0, a.as_str().to_string())
+            } else if tr_second.kills > tr_first.kills {
+                p_wins_b += 1;
+                (-1.0, b.as_str().to_string())
+            } else {
+                p_draws += 1;
+                (0.0, "draw".to_string())
+            };
+            p_kills_a += tr_first.kills;
+            p_kills_b += tr_second.kills;
+            score_diffs.push(score_a);
+            kill_diffs.push(f64::from(tr_first.kills) - f64::from(tr_second.kills));
+            dmg_diffs.push((tr_first.damage_dealt - tr_second.damage_dealt) as f64);
 
-                        episodes.push(EpisodeRow {
-                            split: split.clone(),
-                            map: map_name.clone(),
-                            seed,
-                            side_swapped: swapped,
-                            agent_a: a.as_str().to_string(),
-                            agent_b: b.as_str().to_string(),
-                            ticks: cfg.ticks,
-                            kills_a: tr_first.kills,
-                            kills_b: tr_second.kills,
-                            damage_a: tr_first.damage_dealt,
-                            damage_b: tr_second.damage_dealt,
-                            winner,
-                            metrics_a: m_a,
-                            metrics_b: m_b,
-                        });
-                    }
+            let is_train = split == "train";
+            for (agent, tr, m, won, drew) in [
+                (a, tr_first, m_a, tr_first.kills > tr_second.kills, tr_first.kills == tr_second.kills),
+                (b, tr_second, m_b, tr_second.kills > tr_first.kills, tr_second.kills == tr_first.kills),
+            ] {
+                let acc = accums.get_mut(&agent).unwrap();
+                acc.overall.merge_from(tr);
+                if is_train {
+                    acc.train.merge_from(tr);
+                    acc.train_rounds += 1;
+                } else {
+                    acc.heldout.merge_from(tr);
+                    acc.heldout_rounds += 1;
+                }
+                if won {
+                    acc.wins += 1;
+                    if is_train { acc.train_wins += 1; } else { acc.heldout_wins += 1; }
+                } else if drew {
+                    acc.draws += 1;
+                    if is_train { acc.train_draws += 1; } else { acc.heldout_draws += 1; }
+                } else {
+                    acc.losses += 1;
+                }
+                acc.ep_kd.push(m.kd_ratio);
+                acc.ep_dmg.push(m.damage_per_round);
+                acc.ep_top_spd.push(m.top_speed_ups);
+                acc.ep_jump_err.push(m.jump_interval_error_ms);
+                acc.ep_land_acc.push(m.landing_accuracy);
+                acc.ep_imp.push(m.imperfection_rate);
+                acc.ep_hl.push(m.human_likeness_score);
+                acc.ep_ttfd.push(m.time_to_first_death_s);
+                acc.ep_aim_acc.push(m.aim_accuracy);
+                acc.ep_ttfc.push(m.time_to_first_contact_s);
+                acc.ep_dmg_eng.push(m.damage_per_engagement);
+                if m.died_in_episode {
+                    acc.ttfd_died += 1;
+                } else {
+                    acc.ttfd_censored += 1;
                 }
             }
 
-            let ep_count = p_wins_a + p_wins_b + p_draws;
-            let wr_a = WilsonInterval::compute(p_wins_a as f64 + 0.5 * p_draws as f64, ep_count);
-            pairwise.push(PairwiseCell {
+            episodes.push(EpisodeRow {
+                split: split.clone(),
+                map: map_name.clone(),
+                seed,
+                side_swapped: swapped,
                 agent_a: a.as_str().to_string(),
                 agent_b: b.as_str().to_string(),
-                episodes: ep_count,
-                wins_a: p_wins_a,
-                wins_b: p_wins_b,
-                draws: p_draws,
-                kills_a: p_kills_a,
-                kills_b: p_kills_b,
-                win_rate_a_wilson: wr_a,
-                score_diff_paired: PairedTest::compute(&score_diffs),
-                kill_diff_paired: PairedTest::compute(&kill_diffs),
-                damage_diff_paired: PairedTest::compute(&dmg_diffs),
-                kill_diff_holm_p: 1.0,
+                ticks: cfg.ticks,
+                kills_a: tr_first.kills,
+                kills_b: tr_second.kills,
+                damage_a: tr_first.damage_dealt,
+                damage_b: tr_second.damage_dealt,
+                winner,
+                metrics_a: m_a.clone(),
+                metrics_b: m_b.clone(),
             });
         }
+
+        let ep_count = p_wins_a + p_wins_b + p_draws;
+        let wr_a = WilsonInterval::compute(p_wins_a as f64 + 0.5 * p_draws as f64, ep_count);
+        pairwise.push(PairwiseCell {
+            agent_a: a.as_str().to_string(),
+            agent_b: b.as_str().to_string(),
+            episodes: ep_count,
+            wins_a: p_wins_a,
+            wins_b: p_wins_b,
+            draws: p_draws,
+            kills_a: p_kills_a,
+            kills_b: p_kills_b,
+            win_rate_a_wilson: wr_a,
+            score_diff_paired: PairedTest::compute(&score_diffs),
+            kill_diff_paired: PairedTest::compute(&kill_diffs),
+            damage_diff_paired: PairedTest::compute(&dmg_diffs),
+            kill_diff_holm_p: 1.0,
+        });
     }
 
     let raw_kill_ps: Vec<f64> = pairwise.iter().map(|c| c.kill_diff_paired.t_p_two_sided).collect();
