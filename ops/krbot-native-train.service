@@ -16,6 +16,7 @@ ExecStart=/home/dev/src/krunkbots/crates/kr_rl_env/target/release/krbot_rl_train
     --lr 0.008 \
     --anchor-decay 0.0 \
     --threads 6 \
+    --init-weights /var/tmp/krunk-data/aim_training/champion.krbot \
     --out-dir /var/tmp/krunk-data/aim_training/native_rl_runs \
     --inbox-dir /var/tmp/krunk-data/aim_training/inbox \
     --league-dir /var/tmp/krunk-data/aim_training/league \

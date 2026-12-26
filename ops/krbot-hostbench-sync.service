@@ -1,0 +1,9 @@
+[Unit]
+Description=Pull emitted .krbot candidates from host-bench into devbox promoter inbox
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'rsync -az -e "ssh -o ConnectTimeout=5 -o BatchMode=yes" host-bench:/var/tmp/krunk-data/native_worker/inbox/ /var/tmp/krunk-data/aim_training/inbox/ || true'
+StandardOutput=append:/var/tmp/krunk-data/aim_training/hostbench_sync.log
+StandardError=append:/var/tmp/krunk-data/aim_training/hostbench_sync.log

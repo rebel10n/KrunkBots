@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll host-bench inbox for new .krbot candidates every 2 minutes
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=120s
+Unit=krbot-hostbench-sync.service
+
+[Install]
+WantedBy=timers.target

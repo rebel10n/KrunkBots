@@ -4,8 +4,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-WorkingDirectory=/home/dev/src/krunkbots
+WorkingDirectory=/home/dev/src/KrunkNative
 Environment=PATH=/home/dev/.local/bin:/home/dev/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=KN_MAP_DIR=/home/dev/src/KrunkNative/assets/maps/official
 ExecStart=/home/dev/src/krunkbots/c/kn_promote --local-inbox /var/tmp/krunk-data/aim_training/inbox --arena-bin /home/dev/src/krunkbots/c/kn_arena_bench
 StandardOutput=append:/var/tmp/krunk-data/aim_training/colab_promoter.log
 StandardError=append:/var/tmp/krunk-data/aim_training/colab_promoter.log

@@ -2220,9 +2220,12 @@ fn main() {
     print_epoch_line(0, cfg.mode, cfg.role, &ep0_sha, &ep0_eval);
 
     let mut best_score = ep0_eval.selection_score;
+    let mut best_wr = ep0_eval.arena.as_ref().map(|a| a.wr).unwrap_or(0.0);
     let mut best_epoch = 0usize;
     let mut best_theta = theta.clone();
     let mut best_sha = ep0_sha.clone();
+    let mut sigma_scale: f32 = 1.0;
+    let mut regress_streak: usize = 0;
 
     let half = cfg.pop_size / 2;
     let total_cands = half * 2;
@@ -2279,8 +2282,10 @@ fn main() {
         let mut last_inbox_path = String::from("none");
         for epoch in 1..=cfg.epochs {
             let ep_t0 = Instant::now();
-            let sigma_t =
-                cfg.sigma * (1.0 - 0.35 * ((epoch - 1) as f32 / cfg.epochs.max(1) as f32));
+            let sigma_t = (cfg.sigma
+                * sigma_scale
+                * (1.0 - 0.35 * ((epoch - 1) as f32 / cfg.epochs.max(1) as f32)))
+                .max(cfg.sigma * 0.25);
 
             // Rotate training seed subset each epoch so all 10 seeds get coverage.
             let mut seed_indices = Vec::with_capacity(cfg.eval_seeds_train);
@@ -2466,9 +2471,14 @@ fn main() {
 
             if ev.selection_score > best_score {
                 best_score = ev.selection_score;
+                if let Some(ref a) = ev.arena {
+                    best_wr = a.wr;
+                }
                 best_epoch = epoch;
                 best_theta.copy_from_slice(&theta);
                 best_sha = sha.clone();
+                regress_streak = 0;
+                sigma_scale = (sigma_scale * 1.08).min(1.25);
                 let best_path = cfg.out_dir.join(cfg.role.best_filename(cfg.mode));
                 save_krbot_atomic(&best_path, &ckpt_bytes).expect("save best ckpt failed");
                 if let Some(ref league) = cfg.league_dir {
@@ -2493,6 +2503,31 @@ fn main() {
                             round, epoch, e
                         ),
                     }
+                }
+            } else {
+                let arena_zero_collapse = ev
+                    .arena
+                    .as_ref()
+                    .map(|a| best_wr > 0.0 && a.wr == 0.0)
+                    .unwrap_or(false);
+                if ev.selection_score < best_score - 8.0 || arena_zero_collapse {
+                    regress_streak += 1;
+                    for i in 0..theta.len() {
+                        theta[i] = 0.80 * best_theta[i] + 0.20 * theta[i];
+                        adam_m[i] *= 0.25;
+                        adam_v[i] *= 0.25;
+                    }
+                    sigma_scale = (sigma_scale * 0.85).max(0.35);
+                    eprintln!(
+                        "[krbot-rl-train] r={} e={} ROLLBACK streak={} score={:.3}<best={:.3} sigma_scale={:.3} zero_wr={}",
+                        round,
+                        epoch,
+                        regress_streak,
+                        ev.selection_score,
+                        best_score,
+                        sigma_scale,
+                        arena_zero_collapse
+                    );
                 }
             }
 

@@ -43,6 +43,9 @@
 #include <bots.h>
 #include <bot_policy.h>
 #include <bot_sense.h>
+#include <comp_lobby.h>
+#include <game_config.h>
+#include <ks_game.h>
 #include <map_catalog.h>
 #include <modes.h>
 #include <pcg_basic.h>
@@ -57,6 +60,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef struct {
     double dec_wr;
@@ -391,6 +395,60 @@ static void cleanup_game(Game *g) {
     free(g->players);
     g->players = NULL;
     g->player_count = 0;
+    game_config_free(g);
+    comp_lobby_free(g);
+    ks_game_free(g);
+    if (g->map) {
+        map_fini(g->map);
+        free(g->map);
+        g->map = NULL;
+    }
+    /* g->maps and g->modes are caller stack arrays passed to game_configure(). */
+    g->maps = NULL;
+    g->map_count = 0;
+    g->modes = NULL;
+    g->mode_count = 0;
+    free(g->map_catalog_ids);
+    g->map_catalog_ids = NULL;
+    free(g->weapons);
+    g->weapons = NULL;
+    g->weapon_count = 0;
+    free(g->classes);
+    g->classes = NULL;
+    g->class_count = 0;
+    free(g->vote_kick);
+    g->vote_kick = NULL;
+}
+
+static void ensure_map_cwd(const char *map_dir) {
+    if (map_dir && map_dir[0]) {
+        setenv("KN_MAP_DIR", map_dir, 1);
+    } else if (!getenv("KN_MAP_DIR")) {
+        setenv("KN_MAP_DIR", ARENA_DEFAULT_MAP_DIR, 1);
+    }
+    if (access("./assets/maps/official/00_burg.json", R_OK) == 0) return;
+
+    const char *env_dir = getenv("KN_MAP_DIR");
+    if (env_dir && env_dir[0]) {
+        const char *suffix = "/assets/maps/official";
+        size_t slen = strlen(suffix);
+        size_t elen = strlen(env_dir);
+        while (elen > 1 && env_dir[elen - 1] == '/') elen--;
+        if (elen > slen && strncmp(env_dir + elen - slen, suffix, slen) == 0) {
+            char root[1024];
+            size_t rlen = elen - slen;
+            if (rlen < sizeof(root)) {
+                memcpy(root, env_dir, rlen);
+                root[rlen] = '\0';
+                if (chdir(root) == 0 && access("./assets/maps/official/00_burg.json", R_OK) == 0) {
+                    return;
+                }
+            }
+        }
+    }
+    if (chdir("/home/dev/src/KrunkNative") == 0) {
+        (void)access("./assets/maps/official/00_burg.json", R_OK);
+    }
 }
 
 static Player *spawn_candidate(Game *game, int uid, int class_index, int team) {
@@ -811,11 +869,7 @@ static int arena_eval_internal(const char *model_path,
     if (duration_s < 5.0f) duration_s = 5.0f;
     if (hz < 15.0f) hz = 15.0f;
 
-    if (map_dir && map_dir[0]) {
-        setenv("KN_MAP_DIR", map_dir, 1);
-    } else if (!getenv("KN_MAP_DIR")) {
-        setenv("KN_MAP_DIR", ARENA_DEFAULT_MAP_DIR, 1);
-    }
+    ensure_map_cwd(map_dir);
 
     double t0 = now_ms();
 
@@ -1101,11 +1155,7 @@ int main(int argc, char **argv) {
     if (duration_s < 5.0f) duration_s = 5.0f;
     if (hz < 15.0f) hz = 15.0f;
 
-    if (map_dir && map_dir[0]) {
-        setenv("KN_MAP_DIR", map_dir, 1);
-    } else if (!getenv("KN_MAP_DIR")) {
-        setenv("KN_MAP_DIR", ARENA_DEFAULT_MAP_DIR, 1);
-    }
+    ensure_map_cwd(map_dir);
 
     char sha256[65];
     if (sha256_file_hex(model_path, sha256) != 0) {
