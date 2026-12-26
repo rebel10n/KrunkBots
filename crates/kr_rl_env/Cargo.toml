@@ -16,4 +16,8 @@ path = "src/bin/kr_rl_env_bench.rs"
 name = "krbot_bhop_rl"
 path = "src/bin/krbot_bhop_rl.rs"
 
+[[bin]]
+name = "krbot_vs_kn_bench"
+path = "src/bin/krbot_vs_kn_bench.rs"
+
 [dependencies]

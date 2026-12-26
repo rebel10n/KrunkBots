@@ -15,6 +15,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "kn_policy.h"
 #include "kn_map_los.h"
+#include "kn_nav_parity.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -270,6 +271,9 @@ struct kn_policy_ctx {
     int nav_stuck_anchor_valid;
     double nav_escape_s;
     double nav_escape_yaw;
+    double prev_look_yaw;
+    double nav_prev_wp[3];
+    int nav_prev_wp_valid;
 };
 
 /* Reference count for the process-wide immutable kr_bot_core weights. */
@@ -729,6 +733,9 @@ void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
     ctx->nav_stuck_anchor_valid = 0;
     ctx->nav_escape_s = 0.0;
     ctx->nav_escape_yaw = 0.0;
+    ctx->prev_look_yaw = 0.0;
+    ctx->nav_prev_wp[0] = ctx->nav_prev_wp[1] = ctx->nav_prev_wp[2] = 0.0;
+    ctx->nav_prev_wp_valid = 0;
     ctx->low_spd_s = 0.0;
 }
 
@@ -1682,6 +1689,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     if (!ctx->want_valid && self) {
         ctx->want_yaw = wrap_pi(self->yaw);
         ctx->want_pitch = self->pitch;
+        ctx->prev_look_yaw = ctx->want_yaw;
         ctx->want_valid = 1;
     }
 
@@ -1906,6 +1914,10 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                                            ctx->nav_path, KN_NAV_MAX_WP);
             ctx->nav_path_len = nwp;
             ctx->nav_path_idx = 0;
+            ctx->nav_prev_wp[0] = self->x;
+            ctx->nav_prev_wp[1] = self->y;
+            ctx->nav_prev_wp[2] = self->z;
+            ctx->nav_prev_wp_valid = 1;
             ctx->nav_goal_cache[0] = desired_goal[0];
             ctx->nav_goal_cache[1] = desired_goal[1];
             ctx->nav_goal_cache[2] = desired_goal[2];
@@ -1913,12 +1925,22 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             ctx->nav_repath_s = 0.50;
         }
 
-        /* Advance through reached waypoints. */
+        /* Advance through reached or passed waypoints (KrunkNative bp_waypoint_done). */
         while (ctx->nav_path_idx < ctx->nav_path_len) {
-            double wp_d = hypot(ctx->nav_path[ctx->nav_path_idx][0] - self->x,
-                                ctx->nav_path[ctx->nav_path_idx][2] - self->z);
-            if (wp_d < 9.0) ctx->nav_path_idx++;
-            else break;
+            const double *wp = ctx->nav_path[ctx->nav_path_idx];
+            double wp_d = hypot(wp[0] - self->x, wp[2] - self->z);
+            int passed = ctx->nav_prev_wp_valid &&
+                         kn_nav_waypoint_passed(self->x, self->y, self->z,
+                                                ctx->nav_prev_wp, wp);
+            if (wp_d < 9.0 || passed) {
+                ctx->nav_prev_wp[0] = wp[0];
+                ctx->nav_prev_wp[1] = wp[1];
+                ctx->nav_prev_wp[2] = wp[2];
+                ctx->nav_prev_wp_valid = 1;
+                ctx->nav_path_idx++;
+            } else {
+                break;
+            }
         }
 
         double steer_yaw = ctx->want_yaw;
@@ -1936,6 +1958,17 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             have_steer = 1;
             if (nav_stuck_fired || self->on_ground) jump = 1;
         } else if (ctx->nav_path_idx < ctx->nav_path_len) {
+            /* Multi-waypoint LOS string-pulling: cut corners cleanly at body width. */
+            int pull_idx = kn_nav_string_pull_idx(map, self->x, self->y, self->z,
+                                                  ctx->nav_path, ctx->nav_path_len,
+                                                  ctx->nav_path_idx, KN_NAV_LOOKAHEAD_MAX);
+            if (pull_idx > ctx->nav_path_idx) {
+                ctx->nav_prev_wp[0] = ctx->nav_path[pull_idx - 1][0];
+                ctx->nav_prev_wp[1] = ctx->nav_path[pull_idx - 1][1];
+                ctx->nav_prev_wp[2] = ctx->nav_path[pull_idx - 1][2];
+                ctx->nav_prev_wp_valid = 1;
+                ctx->nav_path_idx = pull_idx;
+            }
             int idx = ctx->nav_path_idx;
             double wx = ctx->nav_path[idx][0] - self->x;
             double wz = ctx->nav_path[idx][2] - self->z;
@@ -2002,60 +2035,59 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             cam_goal_pitch = 0.0;
         }
 
-        /* Single-direction obstacle clearance latch: avoids left/right ping-pong. */
+        /* Multi-height body sweep + lane avoidance (jumps waist-high crates with
+         * headroom instead of stalling or veering 90 degrees). */
         if (ctx->clear_timer_s > 0.0) {
             ctx->clear_timer_s -= dt;
             if (ctx->clear_timer_s < 0.0) ctx->clear_timer_s = 0.0;
         }
-        if (map && *out_move_dir >= 0) {
-            double move_ang = ctx->want_yaw - (double)(*out_move_dir) * (KN_PI / 4.0);
-            double mdir[3] = {-sin(move_ang), 0.0, -cos(move_ang)};
-            double fwd_clear = kn_map_ray_distance(map, self_eye, mdir, 45.0);
-            if (ctx->clear_active) {
-                double c_ang = ctx->want_yaw - (double)(ctx->clear_move_dir) * (KN_PI / 4.0);
-                double cdir[3] = {-sin(c_ang), 0.0, -cos(c_ang)};
-                double c_clear = kn_map_ray_distance(map, self_eye, cdir, 45.0);
-                if (ctx->clear_timer_s <= 0.0 && fwd_clear >= KN_CLEAR_RELEASE_DIST) {
+        if (map && *out_move_dir >= 0 && self->on_ground) {
+            double reach = 6.0 + hspd * 0.16;
+            if (reach > 18.0) reach = 18.0;
+            double want_yaw_nav = have_steer ? steer_yaw
+                                             : (ctx->want_yaw - (double)(*out_move_dir) * (KN_PI / 4.0));
+            int lane_hop = 0;
+            int chosen = kn_nav_pick_lane(map, self->x, self->y, self->z,
+                                          self->vx, self->vz,
+                                          ctx->want_yaw, want_yaw_nav,
+                                          reach, self->on_ground,
+                                          ctx->self_sid, &lane_hop);
+            if (chosen >= 0) {
+                if (lane_hop) jump = 1;
+                if (ctx->clear_active && ctx->clear_timer_s <= 0.0 &&
+                    chosen == kn_nav_move_code(ctx->want_yaw, want_yaw_nav)) {
                     ctx->clear_active = 0;
-                } else if (c_clear < 4.0) {
-                    /* Current latched direction hit a wall: run 8-way max-clearance
-                     * escape scan at eye & knee height so bots never ping-pong 3 <-> 7. */
-                    double self_knee[3] = {self->x, self->y + 3.5, self->z};
-                    int best_d = (*out_move_dir + ctx->clear_sign * 2 + 8) % 8;
-                    double best_clear = -1.0;
-                    for (int d = 0; d < 8; d++) {
-                        double d_ang = ctx->want_yaw - (double)(d) * (KN_PI / 4.0);
-                        double dvec[3] = {-sin(d_ang), 0.0, -cos(d_ang)};
-                        double e_cl = kn_map_ray_distance(map, self_eye, dvec, 45.0);
-                        double k_cl = kn_map_ray_distance(map, self_knee, dvec, 45.0);
-                        double score = (e_cl < k_cl) ? e_cl : k_cl;
-                        if (score > best_clear) {
-                            best_clear = score;
-                            best_d = d;
-                        }
-                    }
-                    ctx->clear_move_dir = best_d;
-                    ctx->clear_timer_s = 0.65;
-                    *out_move_dir = best_d;
-                    cam_goal_yaw = wrap_pi(ctx->want_yaw - (double)(best_d) * (KN_PI / 4.0));
-                    if (best_clear < 12.0) jump = 1;
-                    ctx->patrol_valid = 0;
-                    ctx->nav_path_len = 0;
+                }
+                if (!ctx->clear_active || lane_hop) {
+                    *out_move_dir = chosen;
                 } else {
                     *out_move_dir = ctx->clear_move_dir;
                 }
-            } else if (fwd_clear < KN_CLEAR_TRIGGER_DIST) {
-                double r_ang = move_ang - (KN_PI / 2.0);
-                double l_ang = move_ang + (KN_PI / 2.0);
-                double rdir[3] = {-sin(r_ang), 0.0, -cos(r_ang)};
-                double ldir[3] = {-sin(l_ang), 0.0, -cos(l_ang)};
-                double r_clear = kn_map_ray_distance(map, self_eye, rdir, 45.0);
-                double l_clear = kn_map_ray_distance(map, self_eye, ldir, 45.0);
-                ctx->clear_sign = (r_clear >= l_clear) ? 1 : -1;
-                ctx->clear_move_dir = (*out_move_dir + ctx->clear_sign * 2 + 8) % 8;
-                ctx->clear_active = 1;
+            } else {
+                /* Boxed in at body sweep level: run 8-way max-clearance escape scan
+                 * at eye & knee height so bots never ping-pong 3 <-> 7. */
+                double self_knee[3] = {self->x, self->y + 3.5, self->z};
+                int best_d = (*out_move_dir + ctx->clear_sign * 2 + 8) % 8;
+                double best_clear = -1.0;
+                for (int d = 0; d < 8; d++) {
+                    double d_ang = ctx->want_yaw - (double)(d) * (KN_PI / 4.0);
+                    double dvec[3] = {-sin(d_ang), 0.0, -cos(d_ang)};
+                    double e_cl = kn_map_ray_distance(map, self_eye, dvec, 45.0);
+                    double k_cl = kn_map_ray_distance(map, self_knee, dvec, 45.0);
+                    double score = (e_cl < k_cl) ? e_cl : k_cl;
+                    if (score > best_clear) {
+                        best_clear = score;
+                        best_d = d;
+                    }
+                }
+                ctx->clear_move_dir = best_d;
                 ctx->clear_timer_s = KN_CLEAR_MIN_S;
-                *out_move_dir = ctx->clear_move_dir;
+                ctx->clear_active = 1;
+                *out_move_dir = best_d;
+                cam_goal_yaw = wrap_pi(ctx->want_yaw - (double)(best_d) * (KN_PI / 4.0));
+                if (best_clear < 12.0) jump = 1;
+                ctx->patrol_valid = 0;
+                ctx->nav_path_len = 0;
             }
         }
         if (*out_move_dir < 0) *out_move_dir = 0;
@@ -2088,6 +2120,19 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         ctx->want_yaw = wrap_pi(ctx->want_yaw + step_yaw);
         ctx->want_pitch = clamp_d(ctx->want_pitch + step_pitch, -KN_EXPLORE_MAX_PITCH, KN_EXPLORE_MAX_PITCH);
     }
+
+    /* Air-strafe velocity steering while airborne: press LEFT/RIGHT when yaw
+     * turns into the desired move corner to preserve and build slidehop speed. */
+    if (self && !self->on_ground && !engaged && *out_move_dir >= 0) {
+        double want_move_yaw = (ctx->nav_path_idx < ctx->nav_path_len)
+                                   ? atan2(-(ctx->nav_path[ctx->nav_path_idx][0] - self->x),
+                                           -(ctx->nav_path[ctx->nav_path_idx][2] - self->z))
+                                   : (ctx->want_yaw - (double)(*out_move_dir) * (KN_PI / 4.0));
+        *out_move_dir = kn_nav_air_strafe_dir(self->vx, self->vz,
+                                              ctx->want_yaw, ctx->prev_look_yaw,
+                                              want_move_yaw, *out_move_dir);
+    }
+    ctx->prev_look_yaw = ctx->want_yaw;
 
     /* HARD LOS & CONE FIRE GATE evaluated against the final smoothed crosshair angles. */
     int shoot = 0;
@@ -2130,9 +2175,12 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     }
 
     /* Real Krunker Slidehopping during traversal and combat peeks:
-     * Guarded by forward wall clearance rather than ads == 0. */
+     * Guarded by headroom and multi-height body sweep rather than a single
+     * eye-height ray or ads == 0, keeping combat aim tracking active. */
     if (self && *out_move_dir >= 0 && ctx->nav_escape_s <= 0.0) {
         double fwd_clear = 45.0;
+        double room = 24.0;
+        int sweep_ok = 1;
         if (map) {
             double orig[3] = {
                 self->x,
@@ -2142,8 +2190,22 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             double move_ang = ctx->want_yaw - (double)(*out_move_dir) * (KN_PI / 4.0);
             double mdir[3] = {-sin(move_ang), 0.0, -cos(move_ang)};
             fwd_clear = kn_map_ray_distance(map, orig, mdir, 45.0);
+            room = kn_nav_headroom(map, self->x, self->y, self->z, 24.0);
+            if (room < KN_NAV_HOP_HEADROOM) {
+                sweep_ok = 0;
+            } else {
+                double low_top = 0.0, end_y = self->y;
+                double reach = (hspd * 0.30 > 12.0) ? hspd * 0.30 : 12.0;
+                if (reach > 26.0) reach = 26.0;
+                int sw = kn_nav_body_sweep(map, self->x, self->y, self->z,
+                                           mdir[0], mdir[2], reach,
+                                           KN_NAV_STEP + 3.0, &low_top, &end_y);
+                if (sw == KN_SWEEP_BLOCKED || sw == KN_SWEEP_EDGE) {
+                    sweep_ok = 0;
+                }
+            }
         }
-        if (fwd_clear > KN_SLIDEHOP_CLEAR_DIST) {
+        if (sweep_ok && fwd_clear > KN_SLIDEHOP_CLEAR_DIST) {
             if (self->on_ground) {
                 /* Brief crouch right on landing to trigger slide boost, then jump. */
                 if (hspd > 20.0 && ctx->ground_time < 0.09) {
@@ -2155,7 +2217,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                 }
             } else {
                 /* Prime crouch while descending or well into air arc. */
-                if (self->vy < -15.0 || (ctx->air_time > 0.16 && hspd > 15.0)) {
+                if (self->vy < -15.0 || (ctx->air_time > 0.14 && hspd > 15.0)) {
                     crouch = 1;
                 } else {
                     crouch = 0;
@@ -2402,6 +2464,75 @@ int kn_policy_selftest(const char *weights_path) {
         return 1;
     }
     printf("kn_policy: re-entrant multi-ctx shared map/weights test PASS\n");
+
+    /* Verify KrunkNative nav parity helpers (sweep, headroom, string-pull, air-strafe). */
+    {
+        kn_map_box_t tboxes[4];
+        memset(tboxes, 0, sizeof(tboxes));
+        /* Floor: [-50, 50] x [-2, 0] x [-50, 50] */
+        tboxes[0].min_x = -50.0; tboxes[0].max_x = 50.0;
+        tboxes[0].min_y = -2.0;  tboxes[0].max_y = 0.0;
+        tboxes[0].min_z = -50.0; tboxes[0].max_z = 50.0;
+        /* Waist-high crate at z in [-12, -8], height 6.0 (jumpable <= 8.5) */
+        tboxes[1].min_x = -5.0;  tboxes[1].max_x = 5.0;
+        tboxes[1].min_y = 0.0;   tboxes[1].max_y = 6.0;
+        tboxes[1].min_z = -12.0; tboxes[1].max_z = -8.0;
+        /* Tall wall at x in [12, 16], height 16.0 (un-hoppable > 8.5) */
+        tboxes[2].min_x = 12.0;  tboxes[2].max_x = 16.0;
+        tboxes[2].min_y = 0.0;   tboxes[2].max_y = 16.0;
+        tboxes[2].min_z = -15.0; tboxes[2].max_z = 15.0;
+        /* Low ceiling beam at z in [10, 14], bottom at y = 14.0 (< HOP_HEADROOM 18) */
+        tboxes[3].min_x = -5.0;  tboxes[3].max_x = 5.0;
+        tboxes[3].min_y = 14.0;  tboxes[3].max_y = 20.0;
+        tboxes[3].min_z = 10.0;  tboxes[3].max_z = 14.0;
+
+        kn_map_t tmap;
+        memset(&tmap, 0, sizeof(tmap));
+        tmap.boxes = tboxes;
+        tmap.count = 4;
+
+        double low_top = 0.0, end_y = 0.0;
+        int sw_crate = kn_nav_body_sweep(&tmap, 0.0, 0.0, 0.0, 0.0, -1.0, 14.0, 6.5,
+                                         &low_top, &end_y);
+        int sw_wall = kn_nav_body_sweep(&tmap, 0.0, 0.0, 0.0, 1.0, 0.0, 18.0, 6.5,
+                                        &low_top, &end_y);
+        int sw_clear = kn_nav_body_sweep(&tmap, -20.0, 0.0, 0.0, 0.0, -1.0, 18.0, 6.5,
+                                         &low_top, &end_y);
+        double room_beam = kn_nav_headroom(&tmap, 0.0, 0.0, 12.0, 24.0);
+        int lane_hop = 0;
+        int lane = kn_nav_pick_lane(&tmap, 0.0, 0.0, 0.0, 0.0, -25.0,
+                                    0.0, 0.0, 14.0, 1, 0, &lane_hop);
+        if (sw_crate != KN_SWEEP_LOW_OBSTACLE || fabs(low_top - 6.0) > 0.1 ||
+            sw_wall != KN_SWEEP_BLOCKED || sw_clear != KN_SWEEP_CLEAR ||
+            room_beam >= KN_NAV_HOP_HEADROOM || lane != 0 || lane_hop != 1) {
+            fprintf(stderr, "kn_policy: nav parity sweep test failed (crate=%d top=%.1f wall=%d clear=%d room=%.1f lane=%d hop=%d)\n",
+                    sw_crate, low_top, sw_wall, sw_clear, room_beam, lane, lane_hop);
+            kn_policy_shutdown();
+            return 1;
+        }
+        /* Air-strafe right turn (yaw decreasing 0 -> -0.1) and left turn (0 -> +0.1). */
+        int as_r = kn_nav_air_strafe_dir(0.0, -35.0, -0.1, 0.0, -KN_NAV_PI * 0.5, 0);
+        int as_l = kn_nav_air_strafe_dir(0.0, -35.0, 0.1, 0.0, KN_NAV_PI * 0.5, 0);
+        if (as_r != 2 || as_l != 6) {
+            fprintf(stderr, "kn_policy: nav parity air-strafe test failed (r=%d l=%d)\n", as_r, as_l);
+            kn_policy_shutdown();
+            return 1;
+        }
+        /* String-pulling cuts straight across open floor to wp[2]. */
+        double path[3][3] = {
+            {-20.0, 0.0, -10.0},
+            {-22.0, 0.0, -20.0},
+            {-20.0, 0.0, -30.0},
+        };
+        int pulled = kn_nav_string_pull_idx(&tmap, -20.0, 0.0, 0.0, path, 3, 0, 4);
+        if (pulled != 2) {
+            fprintf(stderr, "kn_policy: nav parity string-pull test failed (pulled=%d)\n", pulled);
+            kn_policy_shutdown();
+            return 1;
+        }
+        printf("kn_policy: nav parity test PASS (crate_hop=%d wall=%d room=%.1f air_strafe=%d/%d pull=%d)\n",
+               lane_hop, sw_wall, room_beam, as_r, as_l, pulled);
+    }
 
     double pitch_milli = 0.0, yaw_milli = 0.0;
     int move_dir = -1, shoot = 0, reload = 0;

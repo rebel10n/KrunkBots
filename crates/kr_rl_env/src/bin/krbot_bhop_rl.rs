@@ -1,11 +1,11 @@
 //! Multi-threaded pure-Rust + C11 RL trainer for KRBOT1 targeting fast
-//! slidehop/bhop navigation combined with simultaneous target focus.
+//! slidehop/bhop navigation combined with high nav efficiency and combat focus.
 //!
 //! Uses `kn_rl_env` via FFI across multiple official maps in parallel and
-//! applies antithetic NES + Adam updates over the 15,438-parameter KRBOT1
+//! applies antithetic NES + Adam updates with cosine-annealed sigma and a
+//! multi-map curriculum across `[0..7]` over the 15,438-parameter KRBOT1
 //! network (48->128->64->14). Writes `--out` atomically only when the best
-//! candidate strictly beats the baseline on BOTH bhop speed and combat/aim
-//! score.
+//! candidate strictly beats the baseline on speed, nav efficiency, AND combat.
 
 use kr_rl_env::{ffi, GameEnv, KrunkerEnv, ACT_DIM, DEFAULT_CHAMPION_WEIGHTS, OBS_DIM};
 use std::env;
@@ -40,6 +40,7 @@ struct Config {
     train_steps: u32,
     eval_steps: u32,
     sigma: f32,
+    sigma_min: f32,
     lr: f32,
     anchor_decay: f32,
     seed: u64,
@@ -49,42 +50,53 @@ struct Config {
 #[derive(Debug, Clone, Copy, Default)]
 struct EvalMetrics {
     steps: u64,
+    episodes: usize,
     mean_speed: f64,
     top_speed: f64,
-    bhop_chain: f64,
+    max_bhop_chain: f64,
+    cov: f64,
+    stuck_pct: f64,
+    stuck_events: u32,
+    ended_stuck_count: u32,
+    vis_ticks: u64,
+    lock_ticks: u64,
     aim_lock_pct: f64,
     hit_rate_pct: f64,
     kills: u32,
     deaths: u32,
     shots_fired: u32,
     shots_hit: u32,
-    map_coverage_pct: f64,
     mean_reward: f64,
-    combat_aim_score: f64,
+    speed_score: f64,
+    nav_score: f64,
+    combat_score: f64,
     fitness: f64,
 }
 
 impl EvalMetrics {
-    fn from_episodes(
+    #[allow(clippy::too_many_arguments)]
+    fn build(
         steps: u64,
-        mean_speed_sum: f64,
-        top_speed_max: f64,
-        bhop_chain_sum: f64,
-        vis_ticks_sum: u64,
-        lock_ticks_sum: u64,
+        episodes: usize,
+        mean_speed: f64,
+        top_speed: f64,
+        max_bhop_chain: f64,
+        cov: f64,
+        stuck_events: u32,
+        ended_stuck_count: u32,
+        vis_ticks: u64,
+        lock_ticks: u64,
         kills: u32,
         deaths: u32,
         shots_fired: u32,
         shots_hit: u32,
-        cov_sum: f64,
-        reward_sum: f64,
-        episodes: usize,
+        mean_reward: f64,
     ) -> Self {
         let n = episodes.max(1) as f64;
-        let mean_speed = mean_speed_sum / n;
-        let bhop_chain = bhop_chain_sum / n;
-        let aim_lock_pct = if vis_ticks_sum > 0 {
-            100.0 * (lock_ticks_sum as f64) / (vis_ticks_sum as f64)
+        let stuck_pct = 100.0 * (ended_stuck_count as f64) / n;
+        let stuck_events_per_ep = (stuck_events as f64) / n;
+        let aim_lock_pct = if vis_ticks > 0 {
+            100.0 * (lock_ticks as f64) / (vis_ticks as f64)
         } else {
             0.0
         };
@@ -93,28 +105,39 @@ impl EvalMetrics {
         } else {
             0.0
         };
-        let map_coverage_pct = cov_sum / n;
-        let mean_reward = reward_sum / n;
         let kills_per_ep = (kills as f64) / n;
         let deaths_per_ep = (deaths as f64) / n;
-        let combat_aim_score =
-            aim_lock_pct + 0.6 * hit_rate_pct + 6.0 * kills_per_ep - 1.5 * deaths_per_ep;
-        let speed_score = mean_speed + 2.5 * bhop_chain + 0.15 * map_coverage_pct;
-        let fitness = 0.45 * mean_reward + 0.85 * speed_score + 0.75 * combat_aim_score;
+
+        // Explicit efficiency + traversal + combat composite scoring.
+        let speed_score = mean_speed + 2.5 * max_bhop_chain;
+        let nav_score = 0.60 * cov - 0.50 * stuck_pct - 0.08 * stuck_events_per_ep;
+        let combat_score =
+            aim_lock_pct + 0.60 * hit_rate_pct + 6.0 * kills_per_ep - 1.5 * deaths_per_ep;
+        let fitness =
+            0.40 * mean_reward + 0.70 * speed_score + 0.55 * nav_score + 0.80 * combat_score;
+
         Self {
             steps,
+            episodes,
             mean_speed,
-            top_speed: top_speed_max,
-            bhop_chain,
+            top_speed,
+            max_bhop_chain,
+            cov,
+            stuck_pct,
+            stuck_events,
+            ended_stuck_count,
+            vis_ticks,
+            lock_ticks,
             aim_lock_pct,
             hit_rate_pct,
             kills,
             deaths,
             shots_fired,
             shots_hit,
-            map_coverage_pct,
             mean_reward,
-            combat_aim_score,
+            speed_score,
+            nav_score,
+            combat_score,
             fitness,
         }
     }
@@ -153,10 +176,17 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
         Some(csv) => parse_maps(&csv)?,
         None => DEFAULT_MAPS.to_vec(),
     };
-    let pop_raw: usize = arg_val(args, "--pop-size")
+    let pop_raw: usize = arg_val(args, "--pop")
+        .or_else(|| arg_val(args, "--pop-size"))
         .and_then(|s| s.parse().ok())
         .unwrap_or(default_threads.max(16).min(32));
     let pop_size = (pop_raw.max(2) + 1) & !1;
+    let sigma: f32 = arg_val(args, "--sigma")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.025);
+    let sigma_min: f32 = arg_val(args, "--sigma-min")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or((sigma * 0.15).max(0.002));
     Ok(Config {
         weights_path: arg_val(args, "--weights")
             .unwrap_or_else(|| DEFAULT_CHAMPION_WEIGHTS.to_string()),
@@ -181,9 +211,8 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             .and_then(|s| s.parse().ok())
             .unwrap_or(600)
             .max(100),
-        sigma: arg_val(args, "--sigma")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0.025),
+        sigma,
+        sigma_min,
         lr: arg_val(args, "--lr")
             .and_then(|s| s.parse().ok())
             .unwrap_or(0.012),
@@ -200,21 +229,61 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
 }
 
 fn print_help() {
-    println!("krbot_bhop_rl: Multi-threaded pure-Rust + C11 bhop+aim RL trainer for KRBOT1");
+    println!("krbot_bhop_rl: Multi-threaded pure-Rust + C11 bhop+nav+aim RL trainer for KRBOT1");
     println!("  --weights <path>       Starting KRBOT1 weights (default champion.krbot)");
-    println!("  --out <path>           Output path if candidate beats baseline on speed AND combat");
+    println!("  --out <path>           Output path if candidate beats baseline on speed, nav, AND combat");
     println!("  --map-dir <path>       Optional map geometry dir (default KN_MAP_DIR)");
     println!("  --maps <csv>           Official map indices (default 0,1,2,3,4,5,6,7)");
     println!("  --rounds <N>           NES update rounds (default 10)");
+    println!("  --pop <N>              Population size, rounded even >=2 (alias: --pop-size)");
     println!("  --pop-size <N>         Population size, rounded even >=2 (default 28)");
     println!("  --threads <N>          Worker threads (default CPU count)");
     println!("  --train-steps <N>      Steps per rollout during training (default 300)");
     println!("  --eval-steps <N>       Steps per rollout during baseline/eval (default 600)");
-    println!("  --sigma <F>            NES perturbation std (default 0.025)");
+    println!("  --sigma <F>            Initial NES perturbation std (default 0.025)");
+    println!("  --sigma-min <F>        Final cosine-annealed NES std (default 0.15 * sigma)");
     println!("  --lr <F>               Adam learning rate (default 0.012)");
     println!("  --anchor-decay <F>     L2 anchor pull toward starting weights (default 0.0005)");
     println!("  --mode <id>            Krunker mode_id 0..37 (default 2 = Hardpoint)");
     println!("  --seed <U64>           RNG seed (default 20261225)");
+}
+
+fn cosine_annealed_sigma(sigma_start: f32, sigma_min: f32, round: usize, total_rounds: usize) -> f32 {
+    let s_min = sigma_min.min(sigma_start).max(1e-5);
+    if total_rounds <= 1 {
+        return sigma_start;
+    }
+    let progress = ((round.saturating_sub(1)) as f32 / (total_rounds - 1) as f32).clamp(0.0, 1.0);
+    let cos_factor = 0.5 * (1.0 + (std::f32::consts::PI * progress).cos());
+    s_min + (sigma_start - s_min) * cos_factor
+}
+
+/// Multi-map curriculum across all configured maps (default [0..7]):
+///   - Stage 1 (early third): 4-map rotating window for fast initial adaptation
+///   - Stage 2 (middle third): 6-map rotating window for broader geometry transfer
+///   - Stage 3 (final third): all configured maps for full-suite generalization
+fn select_curriculum_maps(maps: &[i32], round: usize, total_rounds: usize) -> Vec<i32> {
+    let n = maps.len();
+    if n <= 4 || total_rounds <= 1 {
+        return maps.to_vec();
+    }
+    let progress = ((round.saturating_sub(1)) as f32 / (total_rounds - 1) as f32).clamp(0.0, 1.0);
+    let count = if progress < 0.34 {
+        4.min(n)
+    } else if progress < 0.67 {
+        6.min(n)
+    } else {
+        n
+    };
+    if count >= n {
+        return maps.to_vec();
+    }
+    let start = ((round - 1) * 2) % n;
+    let mut out = Vec::with_capacity(count);
+    for k in 0..count {
+        out.push(maps[(start + k) % n]);
+    }
+    out
 }
 
 fn load_krbot_params(path: &str) -> Result<Vec<f32>, String> {
@@ -391,13 +460,15 @@ fn eval_candidate_on_maps(
     let mut mean_speed_sum = 0.0f64;
     let mut top_speed_max = 0.0f64;
     let mut bhop_chain_sum = 0.0f64;
-    let mut vis_ticks_sum = 0u64;
-    let mut lock_ticks_sum = 0u64;
+    let mut cov_sum = 0.0f64;
+    let mut stuck_events = 0u32;
+    let mut ended_stuck_count = 0u32;
+    let mut vis_ticks = 0u64;
+    let mut lock_ticks = 0u64;
     let mut kills = 0u32;
     let mut deaths = 0u32;
     let mut shots_fired = 0u32;
     let mut shots_hit = 0u32;
-    let mut cov_sum = 0.0f64;
     let mut reward_sum = 0.0f64;
     let mut episodes = 0usize;
 
@@ -422,32 +493,39 @@ fn eval_candidate_on_maps(
                 top_speed_max = st.top_speed;
             }
             bhop_chain_sum += st.max_bhop_chain;
-            vis_ticks_sum += st.visible_enemy_ticks as u64;
-            lock_ticks_sum += st.aim_lock_ticks as u64;
+            cov_sum += st.map_coverage_pct;
+            stuck_events += st.stuck_events;
+            if st.ended_stuck != 0 {
+                ended_stuck_count += 1;
+            }
+            vis_ticks += st.visible_enemy_ticks as u64;
+            lock_ticks += st.aim_lock_ticks as u64;
             kills += st.kills;
             deaths += st.deaths;
             shots_fired += st.shots_fired;
             shots_hit += st.shots_hit;
-            cov_sum += st.map_coverage_pct;
             reward_sum += rb.total;
             episodes += 1;
         }
     }
 
-    EvalMetrics::from_episodes(
+    let n = episodes.max(1) as f64;
+    EvalMetrics::build(
         total_steps,
-        mean_speed_sum,
+        episodes,
+        mean_speed_sum / n,
         top_speed_max,
-        bhop_chain_sum,
-        vis_ticks_sum,
-        lock_ticks_sum,
+        bhop_chain_sum / n,
+        cov_sum / n,
+        stuck_events,
+        ended_stuck_count,
+        vis_ticks,
+        lock_ticks,
         kills,
         deaths,
         shots_fired,
         shots_hit,
-        cov_sum,
-        reward_sum,
-        episodes,
+        reward_sum / n,
     )
 }
 
@@ -485,79 +563,70 @@ fn eval_parallel_maps(
     });
 
     let mut total_steps = 0u64;
+    let mut total_episodes = 0usize;
     let mut mean_speed_sum = 0.0f64;
     let mut top_speed_max = 0.0f64;
     let mut bhop_chain_sum = 0.0f64;
-    let mut aim_lock_w = 0.0f64;
+    let mut cov_sum = 0.0f64;
+    let mut stuck_events = 0u32;
+    let mut ended_stuck_count = 0u32;
+    let mut vis_ticks = 0u64;
+    let mut lock_ticks = 0u64;
     let mut kills = 0u32;
     let mut deaths = 0u32;
     let mut shots_fired = 0u32;
     let mut shots_hit = 0u32;
-    let mut cov_sum = 0.0f64;
     let mut reward_sum = 0.0f64;
-    let mut weight_sum = 0.0f64;
 
-    for (t_idx, p) in partials.iter().enumerate() {
-        let start = t_idx * chunk;
-        if start >= n_jobs {
-            break;
+    for p in partials.iter() {
+        if p.episodes == 0 {
+            continue;
         }
-        let end = (start + chunk).min(n_jobs);
-        let eps = ((end - start) * seeds.len()) as f64;
+        let eps = p.episodes as f64;
         total_steps += p.steps;
+        total_episodes += p.episodes;
         mean_speed_sum += p.mean_speed * eps;
         if p.top_speed > top_speed_max {
             top_speed_max = p.top_speed;
         }
-        bhop_chain_sum += p.bhop_chain * eps;
-        aim_lock_w += p.aim_lock_pct * eps;
+        bhop_chain_sum += p.max_bhop_chain * eps;
+        cov_sum += p.cov * eps;
+        stuck_events += p.stuck_events;
+        ended_stuck_count += p.ended_stuck_count;
+        vis_ticks += p.vis_ticks;
+        lock_ticks += p.lock_ticks;
         kills += p.kills;
         deaths += p.deaths;
         shots_fired += p.shots_fired;
         shots_hit += p.shots_hit;
-        cov_sum += p.map_coverage_pct * eps;
         reward_sum += p.mean_reward * eps;
-        weight_sum += eps;
     }
 
-    let n = weight_sum.max(1.0);
-    let mean_speed = mean_speed_sum / n;
-    let bhop_chain = bhop_chain_sum / n;
-    let aim_lock_pct = aim_lock_w / n;
-    let hit_rate_pct = if shots_fired > 0 {
-        100.0 * (shots_hit as f64) / (shots_fired as f64)
-    } else {
-        0.0
-    };
-    let map_coverage_pct = cov_sum / n;
-    let mean_reward = reward_sum / n;
-    let kills_per_ep = (kills as f64) / n;
-    let deaths_per_ep = (deaths as f64) / n;
-    let combat_aim_score =
-        aim_lock_pct + 0.6 * hit_rate_pct + 6.0 * kills_per_ep - 1.5 * deaths_per_ep;
-    let speed_score = mean_speed + 2.5 * bhop_chain + 0.15 * map_coverage_pct;
-    let fitness = 0.45 * mean_reward + 0.85 * speed_score + 0.75 * combat_aim_score;
-
-    Ok(EvalMetrics {
-        steps: total_steps,
-        mean_speed,
-        top_speed: top_speed_max,
-        bhop_chain,
-        aim_lock_pct,
-        hit_rate_pct,
+    let n = total_episodes.max(1) as f64;
+    Ok(EvalMetrics::build(
+        total_steps,
+        total_episodes,
+        mean_speed_sum / n,
+        top_speed_max,
+        bhop_chain_sum / n,
+        cov_sum / n,
+        stuck_events,
+        ended_stuck_count,
+        vis_ticks,
+        lock_ticks,
         kills,
         deaths,
         shots_fired,
         shots_hit,
-        map_coverage_pct,
-        mean_reward,
-        combat_aim_score,
-        fitness,
-    })
+        reward_sum / n,
+    ))
 }
 
 fn strictly_beats_baseline(cand: &EvalMetrics, base: &EvalMetrics) -> bool {
-    cand.mean_speed > base.mean_speed && cand.combat_aim_score > base.combat_aim_score
+    cand.mean_speed > base.mean_speed
+        && cand.speed_score > base.speed_score
+        && cand.nav_score > base.nav_score
+        && cand.combat_score > base.combat_score
 }
 
 fn main() {
@@ -590,7 +659,7 @@ fn main() {
         .fold(0.0f32, f32::max);
 
     println!(
-        "krbot_bhop_rl: weights={} out={} maps={:?} mode={} rounds={} pop={} threads={} train_steps={} eval_steps={} parity_err={:.3e}",
+        "krbot_bhop_rl: weights={} out={} maps={:?} mode={} rounds={} pop={} threads={} train_steps={} eval_steps={} sigma={:.4}->{:.4} lr={:.4} parity_err={:.3e}",
         cfg.weights_path,
         cfg.out_path.display(),
         cfg.maps,
@@ -600,6 +669,9 @@ fn main() {
         cfg.threads,
         cfg.train_steps,
         cfg.eval_steps,
+        cfg.sigma,
+        cfg.sigma_min,
+        cfg.lr,
         parity_err
     );
 
@@ -619,18 +691,23 @@ fn main() {
     });
     let base_sps = (baseline.steps as f64) / base_t0.elapsed().as_secs_f64().max(1e-9);
     println!(
-        "BASELINE steps/s={:.0} mean_speed={:.2} top_speed={:.2} bhop_chain={:.2} aim_lock_pct={:.2}% hit_rate={:.2}% kills={} deaths={} cov={:.1}% mean_reward={:.3} combat_score={:.3}",
+        "BASELINE steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% stuck_pct={:.1}% stuck_ev={} kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3}",
         base_sps,
         baseline.mean_speed,
         baseline.top_speed,
-        baseline.bhop_chain,
-        baseline.aim_lock_pct,
-        baseline.hit_rate_pct,
+        baseline.max_bhop_chain,
+        baseline.cov,
+        baseline.stuck_pct,
+        baseline.stuck_events,
         baseline.kills,
         baseline.deaths,
-        baseline.map_coverage_pct,
+        baseline.aim_lock_pct,
+        baseline.hit_rate_pct,
         baseline.mean_reward,
-        baseline.combat_aim_score
+        baseline.speed_score,
+        baseline.nav_score,
+        baseline.combat_score,
+        baseline.fitness
     );
     let _ = std::io::stdout().flush();
 
@@ -650,7 +727,7 @@ fn main() {
     let train_t0 = Instant::now();
     for round in 1..=cfg.rounds {
         let r_t0 = Instant::now();
-        let sigma_t = cfg.sigma * (1.0 - 0.30 * ((round - 1) as f32 / cfg.rounds.max(1) as f32));
+        let sigma_t = cosine_annealed_sigma(cfg.sigma, cfg.sigma_min, round, cfg.rounds);
 
         let noises: Vec<Vec<f32>> = (0..half)
             .map(|p| {
@@ -662,11 +739,7 @@ fn main() {
             })
             .collect();
 
-        // Rotate a 4-map subset for training rollouts to keep rounds fast and diverse.
-        let mut train_maps = Vec::with_capacity(cfg.maps.len().min(4));
-        for k in 0..cfg.maps.len().min(4) {
-            train_maps.push(cfg.maps[(round - 1 + k) % cfg.maps.len()]);
-        }
+        let train_maps = select_curriculum_maps(&cfg.maps, round, cfg.rounds);
         let train_seeds = [101u64.wrapping_add((round as u64) * 17)];
 
         let mut cand_metrics = vec![EvalMetrics::default(); total_cands];
@@ -765,18 +838,13 @@ fn main() {
         });
 
         let beats = strictly_beats_baseline(&ev, &baseline);
-        if beats
-            && (best_theta.is_none()
-                || ev.fitness > best_metrics.fitness
-                || (ev.mean_speed > best_metrics.mean_speed
-                    && ev.combat_aim_score > best_metrics.combat_aim_score))
-        {
+        if beats && (best_theta.is_none() || ev.fitness > best_metrics.fitness) {
             best_metrics = ev;
             best_theta = Some(theta.clone());
             best_round = round;
         }
 
-        // Also check if the single best rollout candidate directly beats baseline on eval.
+        // Also evaluate the single best rollout candidate directly on full eval.
         let top_cand_idx = *order.last().unwrap();
         let top_pair = top_cand_idx / 2;
         let top_sign: f32 = if top_cand_idx % 2 == 0 { 1.0 } else { -1.0 };
@@ -799,9 +867,7 @@ fn main() {
             std::process::exit(1);
         });
         let elite_beats = strictly_beats_baseline(&elite_ev, &baseline);
-        if elite_beats
-            && (best_theta.is_none() || elite_ev.fitness > best_metrics.fitness)
-        {
+        if elite_beats && (best_theta.is_none() || elite_ev.fitness > best_metrics.fitness) {
             best_metrics = elite_ev;
             best_theta = Some(elite);
             best_round = round;
@@ -812,22 +878,32 @@ fn main() {
         } else {
             ev
         };
-        let tag = if beats || elite_beats { "BEATS_BASE" } else { "eval" };
+        let tag = if beats || elite_beats {
+            "BEATS_BASE"
+        } else {
+            "eval"
+        };
         println!(
-            "ROUND {}/{} steps/s={:.0} mean_speed={:.2} top_speed={:.2} bhop_chain={:.2} aim_lock_pct={:.2}% hit_rate={:.2}% kills={} deaths={} cov={:.1}% mean_reward={:.3} combat_score={:.3} [{}]",
+            "ROUND {}/{} sigma={:.4} maps={:?} steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% stuck_pct={:.1}% kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3} [{}]",
             round,
             cfg.rounds,
+            sigma_t,
+            train_maps,
             sps,
             shown.mean_speed,
             shown.top_speed,
-            shown.bhop_chain,
-            shown.aim_lock_pct,
-            shown.hit_rate_pct,
+            shown.max_bhop_chain,
+            shown.cov,
+            shown.stuck_pct,
             shown.kills,
             shown.deaths,
-            shown.map_coverage_pct,
+            shown.aim_lock_pct,
+            shown.hit_rate_pct,
             shown.mean_reward,
-            shown.combat_aim_score,
+            shown.speed_score,
+            shown.nav_score,
+            shown.combat_score,
+            shown.fitness,
             tag
         );
         let _ = std::io::stdout().flush();
@@ -841,7 +917,7 @@ fn main() {
             std::process::exit(1);
         });
         println!(
-            "PROMOTED round={} elapsed_s={:.2} out={} mean_speed={:.2}->{:.2} top_speed={:.2}->{:.2} bhop_chain={:.2}->{:.2} aim_lock_pct={:.2}%->{:.2}% kills={}->{} combat_score={:.3}->{:.3} mean_reward={:.3}->{:.3}",
+            "PROMOTED round={} elapsed_s={:.2} out={} mean_speed={:.2}->{:.2} top_speed={:.2}->{:.2} max_bhop_chain={:.2}->{:.2} cov={:.1}%->{:.1}% stuck_pct={:.1}%->{:.1}% kills={}->{} deaths={}->{} aim_lock_pct={:.2}%->{:.2}% hit_rate={:.2}%->{:.2}% mean_reward={:.3}->{:.3} speed_score={:.3}->{:.3} nav_score={:.3}->{:.3} combat_score={:.3}->{:.3} fitness={:.3}->{:.3}",
             best_round,
             elapsed,
             cfg.out_path.display(),
@@ -849,24 +925,40 @@ fn main() {
             best_metrics.mean_speed,
             baseline.top_speed,
             best_metrics.top_speed,
-            baseline.bhop_chain,
-            best_metrics.bhop_chain,
-            baseline.aim_lock_pct,
-            best_metrics.aim_lock_pct,
+            baseline.max_bhop_chain,
+            best_metrics.max_bhop_chain,
+            baseline.cov,
+            best_metrics.cov,
+            baseline.stuck_pct,
+            best_metrics.stuck_pct,
             baseline.kills,
             best_metrics.kills,
-            baseline.combat_aim_score,
-            best_metrics.combat_aim_score,
+            baseline.deaths,
+            best_metrics.deaths,
+            baseline.aim_lock_pct,
+            best_metrics.aim_lock_pct,
+            baseline.hit_rate_pct,
+            best_metrics.hit_rate_pct,
             baseline.mean_reward,
-            best_metrics.mean_reward
+            best_metrics.mean_reward,
+            baseline.speed_score,
+            best_metrics.speed_score,
+            baseline.nav_score,
+            best_metrics.nav_score,
+            baseline.combat_score,
+            best_metrics.combat_score,
+            baseline.fitness,
+            best_metrics.fitness
         );
     } else {
         println!(
-            "NO_PROMOTION elapsed_s={:.2} out={} (not written; no candidate strictly beat baseline on both mean_speed>{:.2} and combat_score>{:.3})",
+            "NO_PROMOTION elapsed_s={:.2} out={} (not written; no candidate strictly beat baseline on mean_speed>{:.2}, speed_score>{:.3}, nav_score>{:.3}, and combat_score>{:.3})",
             elapsed,
             cfg.out_path.display(),
             baseline.mean_speed,
-            baseline.combat_aim_score
+            baseline.speed_score,
+            baseline.nav_score,
+            baseline.combat_score
         );
     }
 }
