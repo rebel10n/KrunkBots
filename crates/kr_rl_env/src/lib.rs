@@ -883,6 +883,26 @@ struct KrdemoFrame {
     act: [f32; ACT_DIM],
 }
 
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn load_krdemo_frames(path: &str, max_frames: usize) -> Vec<KrdemoFrame> {
     let mut frames = Vec::new();
     let mut f = match File::open(path) {
@@ -894,7 +914,12 @@ fn load_krdemo_frames(path: &str, max_frames: usize) -> Vec<KrdemoFrame> {
         return frames;
     }
     let cap_frames = max_frames.min(200_000);
-    let mut raw = vec![0u8; 248 * cap_frames];
+    let max_bytes = 248 * cap_frames;
+    let payload_len = match f.metadata() {
+        Ok(meta) => (meta.len().saturating_sub(8) as usize).min(max_bytes),
+        Err(_) => return frames,
+    };
+    let mut raw = vec![0u8; payload_len];
     let mut total_read = 0usize;
     while total_read < raw.len() {
         match f.read(&mut raw[total_read..]) {
@@ -1617,7 +1642,7 @@ impl SuiteReport {
                 "  }}\n",
                 "}}\n"
             ),
-            self.weights_path,
+            json_escape(&self.weights_path),
             self.max_obs_parity_err,
             self.max_act_parity_err,
             self.max_obs_parity_err == 0.0 && self.max_act_parity_err == 0.0,
@@ -1683,7 +1708,7 @@ impl SuiteReport {
             self.modes38_kncap.ticks,
             self.modes38_kncap.total_entities,
             self.modes38_kncap.frustum_visible_entities,
-            self.modes38_kncap.map_slug,
+            json_escape(&self.modes38_kncap.map_slug),
             self.modes38_mean_action_agreement,
             self.modes38_mean_rewards.total,
             modes38_saturated,
