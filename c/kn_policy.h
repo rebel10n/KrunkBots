@@ -96,6 +96,9 @@ int kn_policy_last_jump(void);
 int kn_policy_last_crouch(void);
 int kn_policy_last_ads(void);
 
+/* Returns 1 if weapon_id has a scope or iron sights supporting ADS. */
+int kn_policy_weapon_can_ads(int32_t weapon_id);
+
 /* Number of successful inferences so far. */
 uint64_t kn_policy_inference_count(void);
 
@@ -132,6 +135,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
 int kn_policy_ctx_last_jump(const kn_policy_ctx_t *ctx);
 int kn_policy_ctx_last_crouch(const kn_policy_ctx_t *ctx);
 int kn_policy_ctx_last_ads(const kn_policy_ctx_t *ctx);
+const char *kn_policy_ctx_last_ads_reason(const kn_policy_ctx_t *ctx);
 uint64_t kn_policy_ctx_inference_count(const kn_policy_ctx_t *ctx);
 
 /* Raw per-tick bot observation before normalization (mirrors kr_bots::features::BotFeatures). */

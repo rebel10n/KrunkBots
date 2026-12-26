@@ -109,6 +109,14 @@
 #define KN_AIM_FIRE_GATE_RAD 0.105
 #define KN_MAX_PITCH 0.78
 
+/* ADS engagement cones and sprint release threshold.
+ * Acquire is tighter than hold so ADS stays steady without flicker while tracking. */
+#define KN_ADS_ACQUIRE_YAW_RAD 0.45
+#define KN_ADS_HOLD_YAW_RAD 0.60
+#define KN_ADS_ACQUIRE_PITCH_RAD 0.35
+#define KN_ADS_HOLD_PITCH_RAD 0.45
+#define KN_ADS_MAX_HSPD 180.0
+
 /* Critically-damped smooth camera controller bounds. */
 #define KN_EXPLORE_MAX_PITCH 0.12
 #define KN_CAM_EXPLORE_OMEGA_Y 10.0
@@ -182,6 +190,18 @@ struct kn_policy_ctx {
     int last_jump;
     int last_crouch;
     int last_ads;
+    int32_t ads_target_sid;
+    const char *last_ads_reason;
+    uint64_t ads_ticks_total;
+    uint64_t ads_on_ticks;
+    uint64_t ads_blk_no_target;
+    uint64_t ads_blk_no_los;
+    uint64_t ads_blk_weapon;
+    uint64_t ads_blk_reload;
+    uint64_t ads_blk_close;
+    uint64_t ads_blk_far;
+    uint64_t ads_blk_angle;
+    uint64_t ads_blk_move;
 
     /* The absolute view angles the policy drives towards. */
     double want_yaw;
@@ -718,6 +738,18 @@ void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
     ctx->last_jump = 0;
     ctx->last_crouch = 0;
     ctx->last_ads = 0;
+    ctx->ads_target_sid = -1;
+    ctx->last_ads_reason = "init";
+    ctx->ads_ticks_total = 0;
+    ctx->ads_on_ticks = 0;
+    ctx->ads_blk_no_target = 0;
+    ctx->ads_blk_no_los = 0;
+    ctx->ads_blk_weapon = 0;
+    ctx->ads_blk_reload = 0;
+    ctx->ads_blk_close = 0;
+    ctx->ads_blk_far = 0;
+    ctx->ads_blk_angle = 0;
+    ctx->ads_blk_move = 0;
     ctx->semi_fire_timer_s = 0.0;
     ctx->did_jump = 0;
     ctx->los_cache_sid = -1;
@@ -796,6 +828,9 @@ int32_t kn_policy_ctx_self_sid(const kn_policy_ctx_t *ctx) { return ctx ? ctx->s
 int kn_policy_ctx_last_jump(const kn_policy_ctx_t *ctx) { return ctx ? ctx->last_jump : 0; }
 int kn_policy_ctx_last_crouch(const kn_policy_ctx_t *ctx) { return ctx ? ctx->last_crouch : 0; }
 int kn_policy_ctx_last_ads(const kn_policy_ctx_t *ctx) { return ctx ? ctx->last_ads : 0; }
+const char *kn_policy_ctx_last_ads_reason(const kn_policy_ctx_t *ctx) {
+    return (ctx && ctx->last_ads_reason) ? ctx->last_ads_reason : "none";
+}
 uint64_t kn_policy_ctx_inference_count(const kn_policy_ctx_t *ctx) {
     return ctx ? ctx->inferences : 0;
 }
@@ -1237,6 +1272,39 @@ static float kn_weapon_range_for_id(int32_t weapon_id) {
     };
     if (weapon_id >= 0 && weapon_id < 15) return k_ranges[weapon_id];
     return 180.0f;
+}
+
+/* Per-weapon ADS capability matching KrunkNative client/src/editor/editor_data.c
+ * `noAim` flags (Akimbo Uzi=9 has noAim=true; Combat Knife=12 is melee with no sight). */
+int kn_policy_weapon_can_ads(int32_t weapon_id) {
+    static const uint8_t k_can_ads[17] = {
+        1, /* 0: Sniper Rifle (zoom 2.7) */
+        1, /* 1: Assault Rifle (zoom 1.6) */
+        1, /* 2: Pistol (zoom 1.4) */
+        1, /* 3: Submachine Gun (zoom 1.65) */
+        1, /* 4: Revolver (zoom 1.45) */
+        1, /* 5: Shotgun (zoom 1.25) */
+        1, /* 6: Machine Gun (zoom 1.3) */
+        1, /* 7: Semi Auto (zoom 2.1) */
+        1, /* 8: Rocket Launcher (zoom 1.5) */
+        0, /* 9: Akimbo Uzi (noAim=true, akimbo=true) */
+        1, /* 10: Desert Eagle (zoom 1.4) */
+        1, /* 11: Alien Blaster (zoom 1.4) */
+        0, /* 12: Combat Knife (melee, no sight) */
+        1, /* 13: Crossbow (zoom 1.4) */
+        1, /* 14: Famas (zoom 1.5) */
+        1, /* 15: Sawed Off (zoom 1.25) */
+        1, /* 16: Auto Pistol */
+    };
+    if (weapon_id >= 0 && weapon_id < 17) return (int)k_can_ads[weapon_id];
+    return 0;
+}
+
+/* Minimum horizontal distance (units) to prefer ADS over hip-fire. */
+static double kn_weapon_ads_min_dist(int32_t weapon_id) {
+    if (weapon_id == 0 || weapon_id == 7) return 6.0;   /* Sniper / Semi Auto */
+    if (weapon_id == 5 || weapon_id == 15) return 18.0; /* Shotgun / Sawed Off */
+    return 10.0;
 }
 
 static const kn_policy_peer_t *pick_nearest_living_enemy(const kn_policy_ctx_t *ctx,
@@ -2240,6 +2308,13 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     /* HARD LOS & CONE FIRE GATE evaluated against the final smoothed crosshair angles. */
     int shoot = 0;
     int ads = 0;
+    const char *ads_reason = "no_target";
+    int ads_debug_env = 0;
+    {
+        const char *dbg = getenv("KN_POLICY_ADS_DEBUG");
+        if (dbg && dbg[0] != '\0' && dbg[0] != '0') ads_debug_env = 1;
+    }
+
     if (engaged && self) {
         double self_eye_y = self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT
                                                        : (double)KN_EYE_HEIGHT);
@@ -2275,9 +2350,79 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         } else {
             ctx->semi_fire_timer_s = 0.0;
         }
-        if (!dec.reload && horiz > 12.0 && yaw_err < 0.35 &&
-            (shoot || horiz > 45.0 || hspd < 15.0)) {
-            ads = 1;
+    } else {
+        ctx->semi_fire_timer_s = 0.0;
+    }
+
+    /* ADS gate: raise sights whenever a visible living enemy is in front of the
+     * bot within weapon range, even before reaction latency finishes or between
+     * shots. Respects per-weapon sight capability, releases on target loss,
+     * target switch, reload, close-range hip-fire, or high-speed sprint. */
+    ctx->ads_ticks_total++;
+    if (!self || !enemy || !enemy->alive || self->hp <= 0.0) {
+        ctx->ads_target_sid = -1;
+        ctx->ads_blk_no_target++;
+        ads_reason = "no_target";
+    } else if (!has_visible_enemy) {
+        ctx->ads_target_sid = -1;
+        ctx->ads_blk_no_los++;
+        ads_reason = "no_los";
+    } else if (!kn_policy_weapon_can_ads(self->weapon)) {
+        ctx->ads_target_sid = -1;
+        ctx->ads_blk_weapon++;
+        ads_reason = "weapon";
+    } else if (dec.reload) {
+        ctx->ads_target_sid = -1;
+        ctx->ads_blk_reload++;
+        ads_reason = "reload";
+    } else {
+        double self_eye_y = self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT
+                                                       : (double)KN_EYE_HEIGHT);
+        double dx = target_aim_pt[0] - self->x;
+        double dz = target_aim_pt[2] - self->z;
+        double horiz = hypot(dx, dz);
+        double tyaw = atan2(-dx, -dz);
+        double tpitch = horiz > 1e-6 ? atan2(target_aim_pt[1] - self_eye_y, horiz) : 0.0;
+        tpitch = clamp_d(tpitch, -KN_MAX_PITCH, KN_MAX_PITCH);
+        double yaw_err = fabs(wrap_pi(tyaw - ctx->want_yaw));
+        double pitch_err = fabs(wrap_pi(tpitch - ctx->want_pitch));
+
+        int same_target = (ctx->last_ads && ctx->ads_target_sid == enemy->sid);
+        double max_yaw = same_target ? KN_ADS_HOLD_YAW_RAD : KN_ADS_ACQUIRE_YAW_RAD;
+        double max_pitch = same_target ? KN_ADS_HOLD_PITCH_RAD : KN_ADS_ACQUIRE_PITCH_RAD;
+        double min_dist = kn_weapon_ads_min_dist(self->weapon);
+        double max_range = (double)kn_weapon_range_for_id(self->weapon);
+        if (max_range > 450.0) max_range = 450.0;
+        if (max_range < 95.0) max_range = 95.0;
+
+        if (horiz < min_dist) {
+            ctx->ads_target_sid = -1;
+            ctx->ads_blk_close++;
+            ads_reason = "close";
+        } else if (horiz > max_range) {
+            ctx->ads_target_sid = -1;
+            ctx->ads_blk_far++;
+            ads_reason = "far";
+        } else if (yaw_err >= max_yaw || pitch_err >= max_pitch) {
+            ctx->ads_target_sid = -1;
+            ctx->ads_blk_angle++;
+            ads_reason = "angle";
+        } else if (!shoot && hspd > KN_ADS_MAX_HSPD) {
+            ctx->ads_target_sid = -1;
+            ctx->ads_blk_move++;
+            ads_reason = "move";
+        } else {
+            /* Switching to a different target releases for 1 tick before re-ADS. */
+            if (ctx->ads_target_sid >= 0 && ctx->ads_target_sid != enemy->sid) {
+                ctx->ads_target_sid = enemy->sid;
+                ads = 0;
+                ads_reason = "switch";
+            } else {
+                ctx->ads_target_sid = enemy->sid;
+                ads = 1;
+                ctx->ads_on_ticks++;
+                ads_reason = "on";
+            }
         }
     }
 
@@ -2359,9 +2504,12 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     }
     ctx->did_jump = jump;
 
-    /* Final hard safety invariant: never shoot or ADS without a visible enemy. */
+    /* Final hard safety invariants: never shoot without engaged reaction gate;
+     * never ADS without a visible enemy and a weapon that supports sights. */
     if (!engaged) {
         shoot = 0;
+    }
+    if (!has_visible_enemy || !self || !kn_policy_weapon_can_ads(self->weapon)) {
         ads = 0;
     }
 
@@ -2372,17 +2520,42 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     ctx->last_jump = jump;
     ctx->last_crouch = crouch;
     ctx->last_ads = ads;
+    ctx->last_ads_reason = ads_reason;
+
+    if (ads_debug_env && ((ctx->inferences % 60) == 0 || ctx->inferences == 1)) {
+        fprintf(stderr,
+                "[kn_policy] ads_dbg n=%llu reason=%s on=%llu/%llu "
+                "blk=(no_tgt=%llu no_los=%llu wep=%llu rel=%llu close=%llu far=%llu ang=%llu mov=%llu) "
+                "vis=%d eng=%d wep=%d hspd=%.1f\n",
+                (unsigned long long)ctx->inferences, ads_reason,
+                (unsigned long long)ctx->ads_on_ticks,
+                (unsigned long long)ctx->ads_ticks_total,
+                (unsigned long long)ctx->ads_blk_no_target,
+                (unsigned long long)ctx->ads_blk_no_los,
+                (unsigned long long)ctx->ads_blk_weapon,
+                (unsigned long long)ctx->ads_blk_reload,
+                (unsigned long long)ctx->ads_blk_close,
+                (unsigned long long)ctx->ads_blk_far,
+                (unsigned long long)ctx->ads_blk_angle,
+                (unsigned long long)ctx->ads_blk_move,
+                has_visible_enemy, engaged, self ? (int)self->weapon : -1, hspd);
+        fflush(stderr);
+    }
 
     if (ctx->inferences == 1 || (ctx->inferences % 300) == 0) {
         fprintf(stderr,
                 "[kn_policy] mlp_tick n=%llu sha256=%.16s reloads=%llu "
-                "map=%d boxes=%d nav=%d vis=%d shoot=%d ads=%d jump=%d crouch=%d hspd=%.1f "
+                "map=%d boxes=%d nav=%d vis=%d eng=%d shoot=%d ads=%d ads_blk=%s ads_on=%llu/%llu "
+                "wep=%d jump=%d crouch=%d hspd=%.1f "
                 "mlp=(dyaw=%.3f dpitch=%.3f mz=%.2f mx=%.2f fire=%u)\n",
                 (unsigned long long)ctx->inferences, g_weights_sha256,
                 (unsigned long long)g_weights_reloads,
                 ctx->loaded_map_index, map ? map->count : 0,
                 map ? kn_map_nav_node_count(map) : 0,
-                engaged, shoot, ads, jump, crouch, hspd,
+                has_visible_enemy, engaged, shoot, ads, ads_reason,
+                (unsigned long long)ctx->ads_on_ticks,
+                (unsigned long long)ctx->ads_ticks_total,
+                self ? (int)self->weapon : -1, jump, crouch, hspd,
                 (double)dec.yaw_delta, (double)dec.pitch_delta,
                 (double)dec.move_z, (double)dec.move_x, (unsigned)dec.fire);
         fflush(stderr);
@@ -2666,6 +2839,90 @@ int kn_policy_selftest(const char *weights_path) {
         }
         printf("kn_policy: nav parity test PASS (crate_hop=%d wall=%d room=%.1f air_strafe=%d/%d pull=%d)\n",
                lane_hop, sw_wall, room_beam, as_r, as_l, pulled);
+    }
+
+    /* ADS gate self-tests:
+     * 1. AK (1) mid-range moving target (horiz=30, hspd=30) -> ADS on.
+     * 2. Akimbo Uzi (9) same setup -> ADS off (reason="weapon").
+     * 3. Combat Knife (12) same setup -> ADS off (reason="weapon").
+     * 4. AK (1) close-range target (horiz=5) -> ADS off (reason="close").
+     * 5. AK (1) fast sprint (hspd=220) -> ADS off (reason="move").
+     * 6. No enemy -> ADS off (reason="no_target"). */
+    {
+        kn_policy_ctx_t *ac = kn_policy_ctx_create();
+        if (!ac || kn_policy_ctx_init(ac, weights_path) != 0) {
+            fprintf(stderr, "kn_policy: ads test ctx init failed\n");
+            kn_policy_ctx_destroy(ac);
+            kn_policy_shutdown();
+            return 1;
+        }
+        kn_policy_peer_t a_self, a_foe;
+        memset(&a_self, 0, sizeof(a_self));
+        memset(&a_foe, 0, sizeof(a_foe));
+        a_self.sid = 1; a_self.hp = 100.0; a_self.max_hp = 100.0;
+        a_self.weapon = 1; a_self.on_ground = 1; a_self.alive = 1;
+        a_self.is_self = 1; a_self.seen = 1; a_self.vx = 30.0;
+        a_foe.sid = 2; a_foe.z = -30.0; a_foe.hp = 100.0; a_foe.max_hp = 100.0;
+        a_foe.weapon = 1; a_foe.on_ground = 1; a_foe.alive = 1; a_foe.seen = 1;
+
+        double ap = 0.0, ay = 0.0;
+        int am = -1, as = 0, ar = 0;
+
+        /* 1. AK mid-range moving target */
+        kn_policy_ctx_reset_peers(ac);
+        kn_policy_ctx_update_peer(ac, &a_self);
+        kn_policy_ctx_update_peer(ac, &a_foe);
+        kn_policy_ctx_set_self_sid(ac, 1);
+        int ok1 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 1);
+
+        /* 2. Akimbo Uzi (noAim=true) */
+        a_self.weapon = 9;
+        kn_policy_ctx_update_peer(ac, &a_self);
+        int ok2 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 0 &&
+                   strcmp(kn_policy_ctx_last_ads_reason(ac), "weapon") == 0);
+
+        /* 3. Combat Knife (melee) */
+        a_self.weapon = 12;
+        kn_policy_ctx_update_peer(ac, &a_self);
+        int ok3 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 0 &&
+                   strcmp(kn_policy_ctx_last_ads_reason(ac), "weapon") == 0);
+
+        /* 4. AK very close range */
+        a_self.weapon = 1; a_foe.z = -5.0;
+        kn_policy_ctx_update_peer(ac, &a_self);
+        kn_policy_ctx_update_peer(ac, &a_foe);
+        int ok4 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 0 &&
+                   strcmp(kn_policy_ctx_last_ads_reason(ac), "close") == 0);
+
+        /* 5. AK high-speed sprint without firing */
+        a_foe.z = -30.0; a_self.vx = 220.0;
+        kn_policy_ctx_update_peer(ac, &a_self);
+        kn_policy_ctx_update_peer(ac, &a_foe);
+        int ok5 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 0 &&
+                   strcmp(kn_policy_ctx_last_ads_reason(ac), "move") == 0);
+
+        /* 6. Target lost */
+        a_self.vx = 30.0; a_foe.alive = 0;
+        kn_policy_ctx_update_peer(ac, &a_self);
+        kn_policy_ctx_update_peer(ac, &a_foe);
+        int ok6 = (kn_policy_ctx_input(ac, 16.67, &ap, &ay, &am, &as, &ar) == 0 &&
+                   kn_policy_ctx_last_ads(ac) == 0 &&
+                   strcmp(kn_policy_ctx_last_ads_reason(ac), "no_target") == 0);
+
+        kn_policy_ctx_destroy(ac);
+        if (!ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6) {
+            fprintf(stderr, "kn_policy: ads gate test FAILED (ak=%d uzi=%d knife=%d close=%d move=%d lost=%d)\n",
+                    ok1, ok2, ok3, ok4, ok5, ok6);
+            kn_policy_shutdown();
+            return 1;
+        }
+        printf("kn_policy: ads gate test PASS (ak=%d uzi=%d knife=%d close=%d move=%d lost=%d)\n",
+               ok1, ok2, ok3, ok4, ok5, ok6);
     }
 
     double pitch_milli = 0.0, yaw_milli = 0.0;
