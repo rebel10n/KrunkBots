@@ -176,8 +176,16 @@ fn end_to_end_champion_parity_and_multi_game_suite() {
     ] {
         assert!(json.contains(key), "missing required JSON key {key}");
     }
-    let out_path = Path::new(DEFAULT_STAGED_JSON);
-    write_json_atomic(out_path, &json).expect("write rl_reward_breakdown.json");
+    let staged_default = Path::new(DEFAULT_STAGED_JSON);
+    let fallback_path = std::env::temp_dir().join("rl_reward_breakdown.json");
+    let out_path = match write_json_atomic(staged_default, &json) {
+        Ok(()) => staged_default.to_path_buf(),
+        Err(e) if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem => {
+            write_json_atomic(&fallback_path, &json).expect("write fallback rl_reward_breakdown.json");
+            fallback_path
+        }
+        Err(e) => panic!("write rl_reward_breakdown.json: {e}"),
+    };
     assert!(out_path.exists());
 
     println!("=== KR_RL_ENV CHAMPION INTEGRATION REPORT ===");
