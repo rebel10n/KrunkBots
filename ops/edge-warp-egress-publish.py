@@ -334,16 +334,18 @@ def main(argv):
         return 0
 
     if current != content:
+        # Persist the reload marker before replacing the snippet so a crash
+        # between write and SIGHUP (or a --no-reload write followed by a
+        # reload-enabled run) still triggers a reload when content matches.
+        try:
+            fd = os.open(pending_reload, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+            os.close(fd)
+        except OSError as exc:
+            print("edge-warp-egress-publish: failed to write %s: %s" % (pending_reload, exc),
+                  file=sys.stderr)
         write_atomic(args.out, content)
         print("edge-warp-egress-publish: wrote %s (%s)" % (args.out, status))
-        if not args.no_reload:
-            try:
-                fd = os.open(pending_reload, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-                os.close(fd)
-            except OSError as exc:
-                print("edge-warp-egress-publish: failed to write %s: %s" % (pending_reload, exc),
-                      file=sys.stderr)
-            needs_reload = True
+        needs_reload = True
     elif not args.quiet:
         print("edge-warp-egress-publish: unchanged (%s); retrying pending reload" % status)
 
