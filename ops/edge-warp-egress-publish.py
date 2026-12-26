@@ -47,6 +47,7 @@ with SIGHUP only when the content actually changed.
 
 import argparse
 import concurrent.futures
+import grp
 import hashlib
 import ipaddress
 import json
@@ -70,6 +71,10 @@ MARK_BASE = 0x7700
 # The snippet holyWisp reads. The vhost includes it inside the location that
 # proxies the game WebSocket, so proxy_set_header lands there.
 DEFAULT_OUT = "/etc/holywisp/snippets/warp-egress-xff.conf"
+
+# The group the holyWisp service user reads the snippet through. The atomic
+# rewrite replaces the file, so the group has to be set on every write.
+SNIPPET_GROUP = "abulxt-wisp"
 
 # The edge router's own view of the WARP tunnels: the healthy set it publishes
 # (the state file edge-router.py writes) and its configuration.
@@ -256,6 +261,22 @@ def render(value):
     )
 
 
+def set_group(path):
+    """Put the holyWisp service group on path, best effort.
+
+    A missing group must not stop the publisher: the snippet is still written,
+    and the setgid snippets directory covers the group in that case.
+    """
+    try:
+        gid = grp.getgrnam(SNIPPET_GROUP).gr_gid
+    except KeyError:
+        return
+    try:
+        os.chown(path, 0, gid)
+    except OSError:
+        pass
+
+
 def write_atomic(path, content):
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
@@ -264,6 +285,10 @@ def write_atomic(path, content):
         with os.fdopen(fd, "w") as fh:
             fh.write(content)
         os.chmod(tmp, 0o640)
+        # The rename keeps the temp file's group, and the temp file only
+        # inherits the group when the snippets directory is setgid. Set it
+        # here too, so the snippet stays readable by the service user.
+        set_group(tmp)
         os.rename(tmp, path)
     except BaseException:
         try:
