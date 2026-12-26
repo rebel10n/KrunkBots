@@ -2,9 +2,12 @@ CC ?= cc
 CFLAGS ?= -std=c11 -O3 -Wall -Wextra -Werror
 LDFLAGS ?= -lm
 
-.PHONY: all test clean
+.PHONY: all test check clean
 
-all: krbot_train kn_sleeper kn_krunker kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5
+KN_CORE_OBJS := tactical_planner.o kn_game_adapter.o kn_match_memory.o kn_tool_bus.o
+KN_TEST_BINS := tests/test_tactical_planner tests/test_game_adapter tests/test_match_memory
+
+all: krbot_train kn_sleeper kn_krunker kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5 $(KN_CORE_OBJS)
 
 # The krunker.io transport. Links OpenSSL for the wss:// path; the standalone
 # build (without c/kn_policy.c) still speaks the full wire protocol and writes
@@ -60,10 +63,37 @@ kn_behavior_audit: kn_behavior_audit.c kn_common.h
 kn_warp_socks5: kn_warp_socks5.c
 	$(CC) $(CFLAGS) -o $@ kn_warp_socks5.c -lpthread
 
+# Shared tactical planner, game adapter, match memory, and tool bus objects
+tactical_planner.o: tactical_planner.c tactical_planner.h
+	$(CC) $(CFLAGS) -I. -I../include -c -o $@ $<
+
+kn_game_adapter.o: kn_game_adapter.c ../include/kn_game_adapter.h
+	$(CC) $(CFLAGS) -I. -I../include -c -o $@ $<
+
+kn_match_memory.o: kn_match_memory.c kn_match_memory.h
+	$(CC) $(CFLAGS) -I. -I../include -c -o $@ $<
+
+kn_tool_bus.o: kn_tool_bus.c kn_tool_bus.h ../include/kn_game_adapter.h
+	$(CC) $(CFLAGS) -I. -I../include -c -o $@ $<
+
+tests/test_tactical_planner: tests/test_tactical_planner.c tactical_planner.o tactical_planner.h
+	$(CC) $(CFLAGS) -I. -I../include -o $@ tests/test_tactical_planner.c tactical_planner.o $(LDFLAGS)
+
+tests/test_game_adapter: tests/test_game_adapter.c kn_game_adapter.o kn_tool_bus.o ../include/kn_game_adapter.h kn_tool_bus.h
+	$(CC) $(CFLAGS) -I. -I../include -o $@ tests/test_game_adapter.c kn_game_adapter.o kn_tool_bus.o $(LDFLAGS)
+
+tests/test_match_memory: tests/test_match_memory.c kn_match_memory.o kn_match_memory.h
+	$(CC) $(CFLAGS) -I. -I../include -o $@ tests/test_match_memory.c kn_match_memory.o $(LDFLAGS)
+
+check: $(KN_TEST_BINS)
+	./tests/test_tactical_planner
+	./tests/test_game_adapter
+	./tests/test_match_memory
+
 test: all
 	./kn_sleeper --self-test
 	./kn_krunker --self-test
 	./kn_eval --self-test /var/tmp/krunk-data/aim_training/champion.krbot
 
 clean:
-	rm -f krbot_train kn_sleeper kn_krunker kn_krunker_policy kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed
+	rm -f krbot_train kn_sleeper kn_krunker kn_krunker_policy kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5 $(KN_CORE_OBJS) $(KN_TEST_BINS)
