@@ -4929,6 +4929,9 @@ typedef struct {
     char matchmaker_cookie[4096];
     char session_client_key[128];
     char egress_hint[64];
+    /* Explicit CLI egress override (--egress-mode warp|direct). Takes
+     * precedence over session file EGRESS_HINT. */
+    char egress_mode[16];
     /* Command line precedence, see the KR_CLI_SET_* masks above. */
     unsigned cli_set_mask;
     /* --dry-run: prove the matchmaker requests work with the session
@@ -5684,6 +5687,92 @@ static int kr_captcha_bridge_fetch(KrConfig *cfg, char *out_tok, size_t out_cap)
         memcpy(out_tok, start, slen + 1);
     }
     log_msg("captcha-bridge: fetched fresh captchaToken (%zuB)", strlen(out_tok));
+    return 0;
+}
+
+/* Redact credentials from a proxy URL so user:pass@ never lands in logs. */
+static void kr_redact_proxy_url(const char *url, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    if (!url || !*url) {
+        snprintf(out, cap, "(none)");
+        return;
+    }
+    const char *scheme_end = strstr(url, "://");
+    const char *auth_start = scheme_end ? scheme_end + 3 : url;
+    const char *at = strchr(auth_start, '@');
+    if (!at) {
+        snprintf(out, cap, "%s", url);
+        return;
+    }
+    size_t prefix_len = (size_t)(auth_start - url);
+    if (prefix_len >= cap) prefix_len = cap - 1;
+    memcpy(out, url, prefix_len);
+    int n = snprintf(out + prefix_len, cap - prefix_len, "<redacted>@%s", at + 1);
+    if (n < 0) out[prefix_len] = '\0';
+}
+
+/* Resolve effective egress mode (warp or direct).
+ * Explicit --egress-mode wins over session file EGRESS_HINT. When no override
+ * is passed and a proxy or warp pool is configured, default to warp so the
+ * fleet never collapses silently onto one direct IP. Refuse conflicting
+ * EGRESS_HINT values because clearance cookies are bound to the egress IP
+ * that minted them. */
+static int kr_resolve_egress_mode(KrConfig *cfg, char *err_buf, size_t err_cap) {
+    int proxy_cfg = ((cfg->use_proxy && cfg->proxy_url && cfg->proxy_url[0]) ||
+                     cfg->warp_pool_enabled)
+                        ? 1
+                        : 0;
+    const char *effective = NULL;
+    if (cfg->egress_mode[0]) {
+        if (strcasecmp(cfg->egress_mode, "warp") == 0) {
+            effective = "warp";
+        } else if (strcasecmp(cfg->egress_mode, "direct") == 0) {
+            effective = "direct";
+        } else {
+            if (err_buf && err_cap)
+                snprintf(err_buf, err_cap, "invalid --egress-mode '%s' (expected warp or direct)",
+                         cfg->egress_mode);
+            return -1;
+        }
+    } else if (proxy_cfg) {
+        effective = "warp";
+    } else {
+        effective = "direct";
+    }
+
+    if (cfg->session_loaded && cfg->egress_hint[0]) {
+        int hint_direct = (strcasecmp(cfg->egress_hint, "direct") == 0);
+        int hint_warp = (strcasecmp(cfg->egress_hint, "warp") == 0);
+        int eff_direct = (strcmp(effective, "direct") == 0);
+        int eff_warp = (strcmp(effective, "warp") == 0);
+        if ((hint_direct && eff_warp) || (hint_warp && eff_direct)) {
+            if (err_buf && err_cap) {
+                snprintf(err_buf, err_cap,
+                         "egress conflict: session_file EGRESS_HINT=%s conflicts with effective "
+                         "egress mode=%s; the clearance cookie is bound to the egress that minted "
+                         "it and will not validate elsewhere",
+                         cfg->egress_hint, effective);
+            }
+            return -1;
+        }
+    }
+
+    if (strcmp(effective, "warp") == 0) {
+        if (!proxy_cfg) {
+            if (err_buf && err_cap)
+                snprintf(err_buf, err_cap,
+                         "--egress-mode warp requires --proxy with --use-proxy or --warp-pool");
+            return -1;
+        }
+        snprintf(cfg->egress_mode, sizeof(cfg->egress_mode), "warp");
+    } else {
+        snprintf(cfg->egress_mode, sizeof(cfg->egress_mode), "direct");
+        cfg->use_proxy = 0;
+        cfg->proxy_url = NULL;
+        cfg->warp_pool_enabled = 0;
+        snprintf(cfg->selected_proxy, sizeof(cfg->selected_proxy), "direct");
+        snprintf(cfg->selected_egress, sizeof(cfg->selected_egress), "direct");
+    }
     return 0;
 }
 
@@ -7594,6 +7683,50 @@ static int client_parity_self_test(void) {
             return 1;
         }
     }
+
+    /* Egress mode resolution: proxy defaults to warp, conflicts with session
+     * EGRESS_HINT=direct are refused instead of collapsing onto one IP, and
+     * proxy credentials are redacted before logging. */
+    {
+        char ered[256];
+        kr_redact_proxy_url("http://user123:pass456@127.0.0.1:51680", ered, sizeof(ered));
+        if (strstr(ered, "user123") || strstr(ered, "pass456") ||
+            !strstr(ered, "127.0.0.1:51680")) {
+            fprintf(stderr, "client_parity_self_test: proxy credential redaction failed\n");
+            return 1;
+        }
+
+        KrConfig ecfg;
+        char ebuf[256];
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.use_proxy = 1;
+        ecfg.proxy_url = "socks5h://127.0.0.1:11101";
+        ecfg.session_loaded = 1;
+        snprintf(ecfg.egress_hint, sizeof(ecfg.egress_hint), "direct");
+        if (kr_resolve_egress_mode(&ecfg, ebuf, sizeof(ebuf)) == 0 || !ecfg.use_proxy) {
+            fprintf(stderr, "client_parity_self_test: EGRESS_HINT conflict was not refused\n");
+            return 1;
+        }
+
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.use_proxy = 1;
+        ecfg.proxy_url = "socks5h://127.0.0.1:11101";
+        if (kr_resolve_egress_mode(&ecfg, ebuf, sizeof(ebuf)) != 0 ||
+            strcmp(ecfg.egress_mode, "warp") != 0 || !ecfg.use_proxy) {
+            fprintf(stderr, "client_parity_self_test: proxy did not default to warp\n");
+            return 1;
+        }
+
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.use_proxy = 1;
+        ecfg.proxy_url = "socks5h://127.0.0.1:11101";
+        snprintf(ecfg.egress_mode, sizeof(ecfg.egress_mode), "direct");
+        if (kr_resolve_egress_mode(&ecfg, ebuf, sizeof(ebuf)) != 0 || ecfg.use_proxy != 0 ||
+            ecfg.proxy_url != NULL) {
+            fprintf(stderr, "client_parity_self_test: explicit direct override failed\n");
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -7664,6 +7797,8 @@ static void usage(const char *argv0) {
             "  --no-heartbeat        diagnostic: suppress C2S po heartbeat replies\n"
             "  --proxy URL           HTTP CONNECT proxy (e.g. http://user:pass@127.0.0.1:51680)\n"
             "  --use-proxy           route through --proxy\n"
+            "  --egress-mode MODE    warp|direct (overrides session EGRESS_HINT; defaults to warp\n"
+            "                        when a proxy or warp pool is configured)\n"
             "  --out-dir DIR         shard output directory\n"
             "  --summary-out FILE    summary JSON path\n"
             "  --name NAME           in-game player name\n"
@@ -7744,6 +7879,8 @@ int main(int argc, char **argv) {
             }
         } else if (strcmp(argv[i], "--use-proxy") == 0) {
             cfg.use_proxy = 1;
+        } else if (strcmp(argv[i], "--egress-mode") == 0 && i + 1 < argc) {
+            snprintf(cfg.egress_mode, sizeof(cfg.egress_mode), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--out-dir") == 0 && i + 1 < argc) {
             cfg.out_dir = argv[++i];
         } else if (strcmp(argv[i], "--summary-out") == 0 && i + 1 < argc) {
@@ -7827,26 +7964,25 @@ int main(int argc, char **argv) {
         if (!cfg.ws_url) cfg.ws_url = "wss://krunker.io/ws";
         if (!cfg.http_base) cfg.http_base = "https://matchmaker.krunker.io";
         cfg.public_mode = 1;
-        if (strcasecmp(cfg.egress_hint, "direct") == 0) {
-            cfg.use_proxy = 0;
-            cfg.proxy_url = NULL;
-            cfg.warp_pool_enabled = 0;
-            snprintf(cfg.selected_proxy, sizeof(cfg.selected_proxy), "direct");
-            snprintf(cfg.selected_egress, sizeof(cfg.selected_egress), "direct");
-            log_msg("egress mode: direct (session_file=%s EGRESS_HINT=direct; "
-                    "clearance cookie bound to browser egress IP)",
-                    cfg.session_file);
-        } else {
-            log_msg("egress mode: %s (session_file=%s EGRESS_HINT=%s proxy=%s)",
-                    cfg.use_proxy ? "proxy" : "direct", cfg.session_file,
-                    cfg.egress_hint[0] ? cfg.egress_hint : "(unset)",
-                    (cfg.use_proxy && cfg.proxy_url) ? cfg.proxy_url : "(none)");
+    }
+    {
+        char egress_err[512];
+        egress_err[0] = '\0';
+        if (kr_resolve_egress_mode(&cfg, egress_err, sizeof(egress_err)) != 0) {
+            log_msg("error: %s", egress_err);
+            fprintf(stderr, "error: %s\n", egress_err);
+            return 1;
         }
-    } else {
-        log_msg("egress mode: %s (no session_file; proxy=%s warp_pool=%d)",
-                (cfg.use_proxy || cfg.warp_pool_enabled) ? "proxy" : "direct",
-                (cfg.use_proxy && cfg.proxy_url) ? cfg.proxy_url : "(none)",
-                cfg.warp_pool_enabled);
+        char safe_proxy[256];
+        kr_redact_proxy_url((cfg.use_proxy && cfg.proxy_url) ? cfg.proxy_url : NULL,
+                            safe_proxy, sizeof(safe_proxy));
+        log_msg("egress mode: %s proxy_in_use=%s proxy=%s warp_pool=%d session_file=%s "
+                "EGRESS_HINT=%s",
+                cfg.egress_mode,
+                (cfg.use_proxy && cfg.proxy_url && cfg.proxy_url[0]) ? "yes" : "no",
+                safe_proxy, cfg.warp_pool_enabled,
+                cfg.session_loaded ? cfg.session_file : "(none)",
+                (cfg.session_loaded && cfg.egress_hint[0]) ? cfg.egress_hint : "(unset)");
     }
 
     /* --anonymous-login: get a crucible anonymous accessToken and exit. */
