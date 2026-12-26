@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -106,12 +107,25 @@ typedef struct {
     size_t line_len;
 } BotSlot;
 
+typedef enum {
+    EGRESS_MODE_WARP = 0,
+    EGRESS_MODE_DIRECT = 1
+} EgressMode;
+
+static const char *egress_mode_name(EgressMode mode) {
+    return (mode == EGRESS_MODE_DIRECT) ? "direct" : "warp";
+}
+
 typedef struct {
     char config_path[512];
     char binary[512];
     char weights[512];
     char out_dir[512];
     char state_dir[512];
+    char session_file[512];
+    char session_egress_hint[32];
+    EgressMode egress_mode;
+    char extra_args[1024];
     double duration_s;
     double restart_backoff_s;
     double max_backoff_s;
@@ -258,6 +272,42 @@ static const char *state_name(BotState s) {
     return "unknown";
 }
 
+static int read_session_egress_hint(const char *path, char *out, size_t cap) {
+    if (cap > 0) out[0] = '\0';
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+    char line[1024];
+    int found = 1;
+    while (fgets(line, sizeof(line), fp)) {
+        trim_ws(line);
+        if (line[0] == '\0' || line[0] == '#') continue;
+        const char *p = line;
+        if (strncmp(p, "export ", 7) == 0) {
+            p += 7;
+            while (*p == ' ' || *p == '\t') p++;
+        }
+        if (strncmp(p, "EGRESS_HINT=", 12) != 0) continue;
+        char val[64];
+        copy_str(val, sizeof(val), p + 12);
+        trim_ws(val);
+        size_t len = strlen(val);
+        if (len >= 2 && ((val[0] == '"' && val[len - 1] == '"') ||
+                         (val[0] == '\'' && val[len - 1] == '\''))) {
+            val[len - 1] = '\0';
+            memmove(val, val + 1, len - 1);
+            trim_ws(val);
+        }
+        for (size_t i = 0; val[i]; i++) {
+            val[i] = (char)tolower((unsigned char)val[i]);
+        }
+        copy_str(out, cap, val);
+        found = 0;
+        break;
+    }
+    fclose(fp);
+    return found;
+}
+
 static int parse_slot(KrunkbotsMod *m, const char *val) {
     if (m->slot_count >= MAX_SLOTS) return -1;
     char buf[1024];
@@ -313,6 +363,10 @@ static int load_config(KrunkbotsMod *m, const char *path, char *err, size_t err_
     copy_str(m->weights, sizeof(m->weights), "/var/tmp/krunk-data/aim_training/champion.krbot");
     copy_str(m->out_dir, sizeof(m->out_dir), "/var/tmp/krunk-data/sleeper/prod_pool");
     copy_str(m->state_dir, sizeof(m->state_dir), "/var/tmp/krunk-data/bot_service");
+    m->session_file[0] = '\0';
+    m->session_egress_hint[0] = '\0';
+    m->egress_mode = EGRESS_MODE_WARP;
+    m->extra_args[0] = '\0';
     m->duration_s = 60.0;
     m->restart_backoff_s = 2.0;
     m->max_backoff_s = 30.0;
@@ -353,6 +407,23 @@ static int load_config(KrunkbotsMod *m, const char *path, char *err, size_t err_
             copy_str(m->out_dir, sizeof(m->out_dir), v);
         } else if (strcmp(k, "state_dir") == 0) {
             copy_str(m->state_dir, sizeof(m->state_dir), v);
+        } else if (strcmp(k, "session_file") == 0) {
+            copy_str(m->session_file, sizeof(m->session_file), v);
+        } else if (strcmp(k, "egress_mode") == 0) {
+            if (strcasecmp(v, "warp") == 0) {
+                m->egress_mode = EGRESS_MODE_WARP;
+            } else if (strcasecmp(v, "direct") == 0) {
+                m->egress_mode = EGRESS_MODE_DIRECT;
+            } else {
+                if (err && err_cap) {
+                    snprintf(err, err_cap, "%s:%d invalid egress_mode '%s' (expected warp or direct)",
+                             path, lineno, v);
+                }
+                fclose(fp);
+                return -1;
+            }
+        } else if (strcmp(k, "extra_args") == 0) {
+            copy_str(m->extra_args, sizeof(m->extra_args), v);
         } else if (strcmp(k, "control_host") == 0 || strcmp(k, "control_port") == 0) {
             /* Ignored in-process: holyWisp owns the listener. */
         } else if (strcmp(k, "duration_s") == 0) {
@@ -404,6 +475,60 @@ static int load_config(KrunkbotsMod *m, const char *path, char *err, size_t err_
     if (access(m->binary, X_OK) != 0) {
         if (err && err_cap) snprintf(err, err_cap, "bot binary not executable: %s", m->binary);
         return -1;
+    }
+    if (m->session_file[0]) {
+        if (access(m->session_file, R_OK) != 0) {
+            if (err && err_cap) {
+                snprintf(err, err_cap, "session_file not readable: %s", m->session_file);
+            }
+            return -1;
+        }
+        int hint_rc = read_session_egress_hint(
+            m->session_file, m->session_egress_hint, sizeof(m->session_egress_hint));
+        if (hint_rc < 0) {
+            if (err && err_cap) {
+                snprintf(err, err_cap, "session_file unreadable: %s", m->session_file);
+            }
+            return -1;
+        }
+        const char *mode_str = egress_mode_name(m->egress_mode);
+        if (hint_rc == 0 && m->session_egress_hint[0]) {
+            int hint_matches = 0;
+            if (m->egress_mode == EGRESS_MODE_DIRECT &&
+                strcmp(m->session_egress_hint, "direct") == 0) {
+                hint_matches = 1;
+            } else if (m->egress_mode == EGRESS_MODE_WARP &&
+                       (strcmp(m->session_egress_hint, "warp") == 0 ||
+                        strcmp(m->session_egress_hint, "proxy") == 0)) {
+                hint_matches = 1;
+            }
+            if (!hint_matches) {
+                fprintf(stderr,
+                        "[krunkbots] ERROR: session_file=%s has EGRESS_HINT=%s which differs from "
+                        "egress_mode=%s; the session cookie is bound to the egress that minted it "
+                        "and will not validate from a different one\n",
+                        m->session_file, m->session_egress_hint, mode_str);
+                if (err && err_cap) {
+                    snprintf(err, err_cap,
+                             "refusing session_file=%s: EGRESS_HINT=%s mismatches egress_mode=%s "
+                             "(session cookie is bound to the egress that minted it)",
+                             m->session_file, m->session_egress_hint, mode_str);
+                }
+                return -1;
+            }
+        } else {
+            fprintf(stderr,
+                    "[krunkbots] WARN: session_file=%s has no EGRESS_HINT; ensure it was minted "
+                    "on the same egress as egress_mode=%s\n",
+                    m->session_file, mode_str);
+        }
+        fprintf(stderr, "[krunkbots] session_file=%s egress_mode=%s egress_hint=%s\n",
+                m->session_file, mode_str,
+                m->session_egress_hint[0] ? m->session_egress_hint : "unset");
+    }
+    fprintf(stderr, "[krunkbots] resolved egress_mode=%s\n", egress_mode_name(m->egress_mode));
+    if (m->extra_args[0]) {
+        fprintf(stderr, "[krunkbots] extra_args=%s\n", m->extra_args);
     }
     for (int i = 0; i < m->slot_count; i++) {
         int same_ip = 1;
@@ -945,7 +1070,8 @@ static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
             setenv("KN_MAP_DIR", "/opt/krunknative-svc/current/assets/maps/official", 0);
         }
 
-        const char *argv[40];
+        const char *argv[96];
+        char extra_buf[1024];
         int ac = 0;
         argv[ac++] = m->binary;
         argv[ac++] = "--url";
@@ -970,8 +1096,13 @@ static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
             argv[ac++] = "--http-base";
             argv[ac++] = s->http_base;
         }
+        int use_proxy = (m->egress_mode == EGRESS_MODE_WARP && s->proxy_url[0] != '\0');
         if (s->public_mode) argv[ac++] = "--public";
-        if (s->proxy_url[0]) {
+        if (ac + 2 < 95) {
+            argv[ac++] = "--egress-mode";
+            argv[ac++] = egress_mode_name(m->egress_mode);
+        }
+        if (use_proxy) {
             argv[ac++] = "--proxy";
             argv[ac++] = s->proxy_url;
             argv[ac++] = "--use-proxy";
@@ -982,6 +1113,21 @@ static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
         } else if (s->assigned_game[0]) {
             argv[ac++] = "--game";
             argv[ac++] = s->assigned_game;
+        }
+        if (m->session_file[0] && ac + 2 < 95) {
+            argv[ac++] = "--session-file";
+            argv[ac++] = m->session_file;
+        }
+        if (m->extra_args[0]) {
+            copy_str(extra_buf, sizeof(extra_buf), m->extra_args);
+            char *ep = extra_buf;
+            while (*ep && ac + 1 < 95) {
+                while (*ep == ' ' || *ep == '\t') ep++;
+                if (!*ep) break;
+                argv[ac++] = ep;
+                while (*ep && *ep != ' ' && *ep != '\t') ep++;
+                if (*ep) *ep++ = '\0';
+            }
         }
         argv[ac] = NULL;
 
@@ -995,6 +1141,9 @@ static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
 
     s->pid = pid;
     s->pipe_fd = pfd[0];
+    fprintf(stderr, "[krunkbots] spawn slot=%s egress_mode=%s use_proxy=%d\n",
+            s->id, egress_mode_name(m->egress_mode),
+            (m->egress_mode == EGRESS_MODE_WARP && s->proxy_url[0] != '\0') ? 1 : 0);
     s->state = BOT_STARTING;
     s->start_mono = now;
     s->self_sid = -1;
