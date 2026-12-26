@@ -183,18 +183,21 @@ def trace_egress(mark):
         return None, str(e) or type(e).__name__
     finally:
         sock.close()
+    ip = ""
     warp = ""
     for line in data.decode("ascii", "replace").splitlines():
         key, sep, value = line.partition("=")
         if not sep:
             continue
         if key == "ip":
-            if warp in ("", "on", "plus"):
-                return value.strip(), ""
-            return None, "warp=%s" % warp
-        if key == "warp":
+            ip = value.strip()
+        elif key == "warp":
             warp = value.strip()
-    return None, "no ip in trace"
+    if not ip:
+        return None, "no ip in trace"
+    if warp not in ("on", "plus"):
+        return None, "warp=%s" % (warp or "missing")
+    return ip, ""
 
 
 def pick_egress(preferred, site=None):
@@ -272,9 +275,10 @@ def set_group(path):
     except KeyError:
         return
     try:
-        os.chown(path, 0, gid)
-    except OSError:
-        pass
+        os.chown(path, -1, gid)
+    except OSError as exc:
+        print("edge-warp-egress-publish: chown group %s failed on %s: %s" % (SNIPPET_GROUP, path, exc),
+              file=sys.stderr)
 
 
 def write_atomic(path, content):
@@ -315,6 +319,8 @@ def main(argv):
         value = FALLBACK
         status = "no live WARP tunnel (%s); falling back to %s" % (", ".join(errors) or "none found", FALLBACK)
 
+    pending_reload = args.out + ".reload-pending"
+    needs_reload = os.path.exists(pending_reload)
     content = render(value)
     try:
         with open(args.out, "r") as fh:
@@ -322,15 +328,26 @@ def main(argv):
     except OSError:
         current = None
 
-    if current == content:
+    if current == content and (args.no_reload or not needs_reload):
         if not args.quiet:
             print("edge-warp-egress-publish: unchanged (%s)" % status)
         return 0
 
-    write_atomic(args.out, content)
-    print("edge-warp-egress-publish: wrote %s (%s)" % (args.out, status))
+    if current != content:
+        write_atomic(args.out, content)
+        print("edge-warp-egress-publish: wrote %s (%s)" % (args.out, status))
+        if not args.no_reload:
+            try:
+                fd = os.open(pending_reload, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+                os.close(fd)
+            except OSError as exc:
+                print("edge-warp-egress-publish: failed to write %s: %s" % (pending_reload, exc),
+                      file=sys.stderr)
+            needs_reload = True
+    elif not args.quiet:
+        print("edge-warp-egress-publish: unchanged (%s); retrying pending reload" % status)
 
-    if args.no_reload:
+    if args.no_reload or not needs_reload:
         return 0
 
     # holyWisp re-reads the snippet on SIGHUP; it needs the config root to be
@@ -342,6 +359,10 @@ def main(argv):
     except (OSError, subprocess.SubprocessError) as e:
         print("edge-warp-egress-publish: SIGHUP failed: %s" % e, file=sys.stderr)
         return 1
+    try:
+        os.unlink(pending_reload)
+    except OSError:
+        pass
     return 0
 
 
