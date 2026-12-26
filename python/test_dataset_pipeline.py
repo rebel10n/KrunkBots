@@ -18,13 +18,24 @@ from dataset_manifest import (
     VERDICT_QUARANTINED,
     build_upload_manifest,
 )
-from upload_dataset import (
-    LocalTargetBackend,
-    RateLimiter,
-    UploadStateStore,
-    cleanup_verified_local,
-    collect_upload_items_from_jsonl,
-    upload_object,
+try:
+    import upload_dataset
+    from upload_dataset import (
+        LocalTargetBackend,
+        RateLimiter,
+        UploadStateStore,
+        cleanup_verified_local,
+        collect_upload_items_from_jsonl,
+        upload_object,
+    )
+    _HAS_UPLOAD_DATASET = True
+except ImportError:
+    upload_dataset = None  # type: ignore[assignment]
+    LocalTargetBackend = object  # type: ignore[assignment,misc]
+    _HAS_UPLOAD_DATASET = False
+
+_UPLOAD_SKIP_REASON = (
+    "python/upload_dataset.py is intentionally untracked (personal email in .gitignore)"
 )
 
 
@@ -92,6 +103,7 @@ class FlakyLocalBackend(LocalTargetBackend):
         return super().put_chunk(remote_rel, chunk_idx, data, chunk_sha256)
 
 
+@unittest.skipUnless(_HAS_UPLOAD_DATASET, _UPLOAD_SKIP_REASON)
 class DatasetPipelineTests(unittest.TestCase):
     def test_verdict_routing_resume_idempotency_and_cleanup(self) -> None:
         with tempfile.TemporaryDirectory(prefix="krunk-pipe-test-") as td:
@@ -193,8 +205,6 @@ class DatasetPipelineTests(unittest.TestCase):
         import io
         from contextlib import redirect_stderr
         from unittest import mock
-
-        import upload_dataset
 
         with tempfile.TemporaryDirectory(prefix="krunk-unauth-test-") as td:
             root = Path(td) / "data"
