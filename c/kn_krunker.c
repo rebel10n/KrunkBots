@@ -33,6 +33,7 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -64,7 +65,18 @@
  * input cadence, otherwise the server's own tick accounting drifts against
  * the client's. */
 #define INPUT_DT_MS (1000.0 / 60.0)
-#define SHARD_MAX_SESSION_BYTES (16u * 1024u * 1024u)
+/* Per-segment rollover cap (16 MiB). When reached, the writer closes the
+ * current segment and opens <base>_part0001.jsonl, <base>_part0002.jsonl, etc.
+ * ASCII '.' (46) sorts before '_' (95), so flat *.jsonl globs keep segment 0
+ * before _part0001.._part9999 in write order. */
+#define SHARD_SEGMENT_MAX_BYTES (16u * 1024u * 1024u)
+/* Total per-session byte cap (512 MiB). Measured worst case on edge
+ * (2026-12-26) was ~188 KB/s (~112 MB for a 600 s session at 60 Hz with 8
+ * peers), so 512 MiB gives >4x headroom while bounding runaway disk use. If
+ * reached, the session exits with end_reason="shard_total_limit_reached". */
+#define SHARD_MAX_TOTAL_SESSION_BYTES (512u * 1024u * 1024u)
+#define SHARD_MAX_SEGMENTS 9999u
+#define SHARD_MAX_SESSION_BYTES SHARD_SEGMENT_MAX_BYTES
 #define TITLE_PROFILE_KRUNK 1
 #define TITLE_PROFILE_KRUNKER 2
 
@@ -1603,9 +1615,18 @@ typedef struct {
 typedef struct {
     FILE *fp;
     size_t bytes;
+    size_t total_bytes;
+    size_t seg_max_bytes;
+    size_t total_max_bytes;
+    uint32_t segment_index;
+    uint32_t segments_opened;
     uint64_t records;
     uint64_t dropped;
     int failed;
+    int limit_hit;
+    char base_path[1200];
+    char current_path[1280];
+    char meta_prefix[2048];
 } Shard;
 
 typedef struct {
@@ -1862,10 +1883,124 @@ static void compute_rtt_stats(const KrState *st, double *out_min, double *out_me
     *out_p95 = sorted[idx95];
 }
 
+static int shard_build_path(const char *base_path, uint32_t seg_idx, char *out, size_t out_cap) {
+    int n;
+    if (seg_idx == 0) {
+        n = snprintf(out, out_cap, "%s.jsonl", base_path);
+    } else {
+        n = snprintf(out, out_cap, "%s_part%04u.jsonl", base_path, seg_idx);
+    }
+    return (n > 0 && (size_t)n < out_cap) ? 0 : -1;
+}
+
+static int shard_open_segment(KrState *st, uint32_t seg_idx, const char *prev_name) {
+    char path[1280];
+    if (shard_build_path(st->shard.base_path, seg_idx, path, sizeof(path)) != 0) {
+        st->shard.failed = 1;
+        return -1;
+    }
+    FILE *fp = fopen(path, "wb");
+    if (!fp) {
+        log_msg("cannot open shard segment %s: %s", path, strerror(errno));
+        st->shard.failed = 1;
+        return -1;
+    }
+    setvbuf(fp, NULL, _IOFBF, 65536);
+
+    size_t meta_bytes = 0;
+    if (st->shard.meta_prefix[0]) {
+        char mline[2400];
+        int mn;
+        if (seg_idx == 0) {
+            mn = snprintf(mline, sizeof(mline), "%s,\"segment\":%u}\n",
+                          st->shard.meta_prefix, seg_idx);
+        } else {
+            mn = snprintf(mline, sizeof(mline), "%s,\"segment\":%u,\"segment_prev\":\"%s\"}\n",
+                          st->shard.meta_prefix, seg_idx, prev_name ? prev_name : "");
+        }
+        if (mn > 0 && (size_t)mn < sizeof(mline)) {
+            if (fwrite(mline, 1, (size_t)mn, fp) != (size_t)mn) {
+                log_msg("cannot write meta header to shard segment %s", path);
+                fclose(fp);
+                st->shard.failed = 1;
+                return -1;
+            }
+            meta_bytes = (size_t)mn;
+        }
+    }
+
+    st->shard.fp = fp;
+    st->shard.bytes = meta_bytes;
+    st->shard.total_bytes += meta_bytes;
+    st->shard.segment_index = seg_idx;
+    st->shard.segments_opened++;
+    snprintf(st->shard.current_path, sizeof(st->shard.current_path), "%s", path);
+    return 0;
+}
+
+static int shard_open(KrState *st, const char *initial_path, const char *meta_prefix) {
+    st->shard.fp = NULL;
+    st->shard.bytes = 0;
+    st->shard.total_bytes = 0;
+    st->shard.segment_index = 0;
+    st->shard.segments_opened = 0;
+    st->shard.records = 0;
+    st->shard.dropped = 0;
+    st->shard.failed = 0;
+    st->shard.limit_hit = 0;
+
+    size_t plen = strlen(initial_path);
+    if (plen > 6 && strcmp(initial_path + plen - 6, ".jsonl") == 0) {
+        size_t blen = plen - 6;
+        if (blen >= sizeof(st->shard.base_path)) return -1;
+        memcpy(st->shard.base_path, initial_path, blen);
+        st->shard.base_path[blen] = '\0';
+    } else {
+        if (plen >= sizeof(st->shard.base_path)) return -1;
+        memcpy(st->shard.base_path, initial_path, plen + 1);
+    }
+
+    if (meta_prefix && meta_prefix[0]) {
+        snprintf(st->shard.meta_prefix, sizeof(st->shard.meta_prefix), "%s", meta_prefix);
+    } else {
+        st->shard.meta_prefix[0] = '\0';
+    }
+    return shard_open_segment(st, 0, NULL);
+}
+
+static void shard_close(KrState *st) {
+    if (st->shard.fp) {
+        fflush(st->shard.fp);
+        fclose(st->shard.fp);
+        st->shard.fp = NULL;
+    }
+}
+
+static int shard_rollover(KrState *st) {
+    uint32_t next_idx = st->shard.segment_index + 1;
+    if (next_idx > SHARD_MAX_SEGMENTS) {
+        log_msg("shard max segment count reached (%u), ending session", SHARD_MAX_SEGMENTS);
+        st->shard.limit_hit = 1;
+        st->shard.failed = 1;
+        return -1;
+    }
+    char prev_name[256];
+    const char *base = strrchr(st->shard.current_path, '/');
+    base = base ? (base + 1) : st->shard.current_path;
+    snprintf(prev_name, sizeof(prev_name), "%.255s", base);
+
+    shard_close(st);
+    if (shard_open_segment(st, next_idx, prev_name) != 0) {
+        return -1;
+    }
+    log_msg("shard rollover: seg=%u path=%s total_bytes=%zu",
+            next_idx, st->shard.current_path, st->shard.total_bytes);
+    return 0;
+}
+
 static void shard_write_line(KrState *st, const char *line, size_t len, int is_meta) {
     /* Push live state ticks directly over AF_UNIX SOCK_DGRAM (zero disk wait)
-     * BEFORE disk shard checks so live bots never freeze after reaching
-     * SHARD_MAX_SESSION_BYTES (16 MiB, ~2 minutes at 60Hz). */
+     * BEFORE disk shard checks so live bots never stall on disk I/O. */
     if (!is_meta && st->live_fd >= 0 && st->shard_match_id[0] && len > 0 && len < 60000) {
         char hdr[136];
         size_t id_len = strlen(st->shard_match_id);
@@ -1890,10 +2025,30 @@ static void shard_write_line(KrState *st, const char *line, size_t len, int is_m
         st->shard.dropped++;
         return;
     }
-    if (st->shard.bytes + len > SHARD_MAX_SESSION_BYTES) {
+    size_t seg_cap = st->shard.seg_max_bytes ? st->shard.seg_max_bytes : SHARD_SEGMENT_MAX_BYTES;
+    size_t total_cap =
+        st->shard.total_max_bytes ? st->shard.total_max_bytes : SHARD_MAX_TOTAL_SESSION_BYTES;
+    if (st->shard.total_bytes + len > total_cap) {
+        log_msg("shard total session limit reached (%zu + %zu > %zu bytes), ending session",
+                st->shard.total_bytes, len, total_cap);
+        st->shard.limit_hit = 1;
         st->shard.failed = 1;
         st->shard.dropped++;
         return;
+    }
+    if (st->shard.bytes > 0 && st->shard.bytes + len > seg_cap) {
+        if (shard_rollover(st) != 0) {
+            st->shard.dropped++;
+            return;
+        }
+        if (st->shard.total_bytes + len > total_cap) {
+            log_msg("shard total session limit reached after rollover (%zu + %zu > %zu bytes)",
+                    st->shard.total_bytes, len, total_cap);
+            st->shard.limit_hit = 1;
+            st->shard.failed = 1;
+            st->shard.dropped++;
+            return;
+        }
     }
     if (fwrite(line, 1, len, st->shard.fp) != len) {
         st->shard.failed = 1;
@@ -1901,6 +2056,7 @@ static void shard_write_line(KrState *st, const char *line, size_t len, int is_m
         return;
     }
     st->shard.bytes += len;
+    st->shard.total_bytes += len;
     st->shard.records++;
 }
 
@@ -5100,7 +5256,8 @@ static void write_summary(const KrConfig *cfg, KrState *st, const char *shard_pa
     fprint_json_str(fp, cfg->sticky_fallback_reason);
     fprintf(fp, ",\n");
     fprintf(fp, "  \"shard_path\": "); fprint_json_str(fp, shard_path); fprintf(fp, ",\n");
-    fprintf(fp, "  \"shard_bytes\": %zu,\n", st->shard.bytes);
+    fprintf(fp, "  \"shard_bytes\": %zu,\n", st->shard.total_bytes);
+    fprintf(fp, "  \"shard_segments\": %u,\n", st->shard.segments_opened);
     fprintf(fp, "  \"shard_records\": %llu,\n", (unsigned long long)st->shard.records);
     fprintf(fp, "  \"dropped_samples\": %llu,\n", (unsigned long long)st->shard.dropped);
     fprintf(fp, "  \"first_t_ms\": %lld,\n", (long long)st->first_t_ms);
@@ -6650,27 +6807,26 @@ static int run_session(KrConfig *cfg) {
         strftime(st.started_utc, sizeof(st.started_utc), "%Y-%m-%dT%H:%M:%SZ", &g);
         snprintf(st.ended_utc, sizeof(st.ended_utc), "%s", st.started_utc);
     }
-    st.shard.fp = fopen(shard_path, "wb");
-    if (!st.shard.fp) {
-        log_msg("cannot open shard %s", shard_path);
-        ssl_close(&t);
-        close(t.fd);
-        return 1;
-    }
-    setvbuf(st.shard.fp, NULL, _IOFBF, 65536);
     snprintf(st.match_id, sizeof(st.match_id), "%s_%lld", game_id, ts);
     snprintf(st.round_id, sizeof(st.round_id), "round-1");
     snprintf(st.room_id, sizeof(st.room_id), "%s", game_id);
     st.map_index = -1;
     snprintf(st.map_name, sizeof(st.map_name), "%s", "unknown");
-    fprintf(st.shard.fp,
-            "{\"ev\":\"meta\",\"schema_version\":%d,\"schema\":\"c11_krunker_v3\",\"title\":\"%s\","
-            "\"profile_id\":%d,\"match_id\":\"%s\",\"round_id\":\"%s\",\"room_id\":\"%s\","
-            "\"game_id\":\"%s\",\"region\":\"%s\",\"map_index\":%d,\"ws_url\":\"%s\","
-            "\"peer_addr\":\"%s\",\"session_nonce\":\"%s\",\"t0_ms\":%lld}\n",
-            SHARD_SCHEMA_VERSION, cfg->title, cfg->profile_id, st.match_id, st.round_id,
-            st.room_id, game_id, cfg->region[0] ? cfg->region : "unknown", st.map_index, ws_url,
-            peer_addr, st.session_nonce, (long long)st.t0_ms);
+    char meta_prefix[2048];
+    snprintf(meta_prefix, sizeof(meta_prefix),
+             "{\"ev\":\"meta\",\"schema_version\":%d,\"schema\":\"c11_krunker_v3\",\"title\":\"%s\","
+             "\"profile_id\":%d,\"match_id\":\"%s\",\"round_id\":\"%s\",\"room_id\":\"%s\","
+             "\"game_id\":\"%.64s\",\"region\":\"%.32s\",\"map_index\":%d,\"ws_url\":\"%.512s\","
+             "\"peer_addr\":\"%.128s\",\"session_nonce\":\"%s\",\"t0_ms\":%lld",
+             SHARD_SCHEMA_VERSION, cfg->title, cfg->profile_id, st.match_id, st.round_id,
+             st.room_id, game_id, cfg->region[0] ? cfg->region : "unknown", st.map_index, ws_url,
+             peer_addr, st.session_nonce, (long long)st.t0_ms);
+    if (shard_open(&st, shard_path, meta_prefix) != 0) {
+        log_msg("cannot open shard %s", shard_path);
+        ssl_close(&t);
+        close(t.fd);
+        return 1;
+    }
 
     /* Main loop. */
     st.live_fd = -1;
@@ -6699,7 +6855,7 @@ static int run_session(KrConfig *cfg) {
     uint8_t *frame = (uint8_t *)malloc(WS_MAX_FRAME);
     if (!frame) {
         ctrl_sock_close(&st);
-        fclose(st.shard.fp);
+        shard_close(&st);
         ssl_close(&t);
         close(t.fd);
         return 1;
@@ -7061,6 +7217,10 @@ static int run_session(KrConfig *cfg) {
                      st.server_error_seen ? "server_error" : "transport_error");
             break;
         }
+        if (st.shard.limit_hit) {
+            snprintf(st.end_reason, sizeof(st.end_reason), "shard_total_limit_reached");
+            break;
+        }
     }
     if (cfg->sticky_mode && cfg->sticky_session_cap_s > 0.0 &&
         strcmp(st.end_reason, "duration_reached") == 0) {
@@ -7076,9 +7236,7 @@ static int run_session(KrConfig *cfg) {
         emit_state_record(&st, p, now_wall_ms(), 50.0, "krunker_ws_peer", "wire_k");
     }
 
-    fflush(st.shard.fp);
-    fclose(st.shard.fp);
-    st.shard.fp = NULL;
+    shard_close(&st);
     if (st.live_fd >= 0) {
         close(st.live_fd);
         st.live_fd = -1;
@@ -7114,7 +7272,8 @@ static int run_session(KrConfig *cfg) {
     write_match_header(cfg, &st, shard_path, game_id);
 
     printf("shard_path=%s\n", shard_path);
-    printf("shard_bytes=%zu\n", st.shard.bytes);
+    printf("shard_bytes=%zu\n", st.shard.total_bytes);
+    printf("shard_segments=%u\n", st.shard.segments_opened);
     printf("shard_records=%llu\n", (unsigned long long)st.shard.records);
     printf("first_t_ms=%lld\n", (long long)st.first_t_ms);
     printf("last_t_ms=%lld\n", (long long)st.last_t_ms);
@@ -7730,14 +7889,167 @@ static int client_parity_self_test(void) {
     return 0;
 }
 
+static int shard_rollover_self_test(void) {
+    char tmpdir[] = "/tmp/kn_shard_test_XXXXXX";
+    if (!mkdtemp(tmpdir)) {
+        fprintf(stderr, "shard_rollover_self_test: mkdtemp failed\n");
+        return 1;
+    }
+
+    char init_path[512];
+    snprintf(init_path, sizeof(init_path), "%s/krunker_c11_krunker_1700000000_p42.jsonl", tmpdir);
+
+    KrState st;
+    memset(&st, 0, sizeof(st));
+    st.live_fd = -1;
+    st.ctrl_fd = -1;
+    st.shard.seg_max_bytes = 512;
+    st.shard.total_max_bytes = 16384;
+
+    if (shard_open(&st, init_path, "") != 0) {
+        fprintf(stderr, "shard_rollover_self_test: shard_open failed\n");
+        rmdir(tmpdir);
+        return 1;
+    }
+
+    const int n_lines = 40;
+    size_t expected_bytes = 0;
+    char pad[65];
+    memset(pad, 'x', 64);
+    pad[64] = '\0';
+    for (int i = 0; i < n_lines; i++) {
+        char line[160];
+        int ln = snprintf(line, sizeof(line), "{\"seq\":%04d,\"pad\":\"%s\"}\n", i, pad);
+        if (ln <= 0 || (size_t)ln >= sizeof(line)) {
+            fprintf(stderr, "shard_rollover_self_test: snprintf failed\n");
+            shard_close(&st);
+            rmdir(tmpdir);
+            return 1;
+        }
+        shard_write_line(&st, line, (size_t)ln, 0);
+        expected_bytes += (size_t)ln;
+    }
+    shard_close(&st);
+
+    if (st.shard.failed || st.shard.dropped != 0 || st.shard.segments_opened < 3 ||
+        st.shard.total_bytes != expected_bytes || st.shard.records != (uint64_t)n_lines) {
+        fprintf(stderr,
+                "shard_rollover_self_test: writer state mismatch failed=%d dropped=%llu segs=%u "
+                "bytes=%zu expected=%zu records=%llu\n",
+                st.shard.failed, (unsigned long long)st.shard.dropped, st.shard.segments_opened,
+                st.shard.total_bytes, expected_bytes, (unsigned long long)st.shard.records);
+        return 1;
+    }
+
+    struct dirent **ents = NULL;
+    int n_ents = scandir(tmpdir, &ents, NULL, alphasort);
+    if (n_ents < 0) {
+        fprintf(stderr, "shard_rollover_self_test: scandir failed\n");
+        return 1;
+    }
+
+    int seg_count = 0;
+    int seen_seq = 0;
+    size_t disk_bytes = 0;
+    int fail = 0;
+    for (int i = 0; i < n_ents; i++) {
+        const char *name = ents[i]->d_name;
+        size_t nlen = strlen(name);
+        if (nlen > 6 && strcmp(name + nlen - 6, ".jsonl") == 0) {
+            if (seg_count == 0 && strcmp(name, "krunker_c11_krunker_1700000000_p42.jsonl") != 0) {
+                fprintf(stderr, "shard_rollover_self_test: first sorted segment wrong: %s\n", name);
+                fail = 1;
+            }
+            seg_count++;
+            char full[768];
+            snprintf(full, sizeof(full), "%s/%s", tmpdir, name);
+            FILE *fp = fopen(full, "rb");
+            if (!fp) {
+                fprintf(stderr, "shard_rollover_self_test: fopen %s failed\n", full);
+                fail = 1;
+            } else {
+                char buf[256];
+                while (fgets(buf, sizeof(buf), fp)) {
+                    size_t bl = strlen(buf);
+                    disk_bytes += bl;
+                    int got_seq = -1;
+                    if (sscanf(buf, "{\"seq\":%d,", &got_seq) != 1 || got_seq != seen_seq) {
+                        fprintf(stderr,
+                                "shard_rollover_self_test: line order mismatch in %s got=%d want=%d\n",
+                                name, got_seq, seen_seq);
+                        fail = 1;
+                    }
+                    seen_seq++;
+                }
+                fclose(fp);
+            }
+            unlink(full);
+        }
+        free(ents[i]);
+    }
+    free(ents);
+
+    if (seg_count != (int)st.shard.segments_opened || seen_seq != n_lines ||
+        disk_bytes != expected_bytes) {
+        fprintf(stderr,
+                "shard_rollover_self_test: readback mismatch segs=%d/%u seq=%d/%d bytes=%zu/%zu\n",
+                seg_count, st.shard.segments_opened, seen_seq, n_lines, disk_bytes, expected_bytes);
+        fail = 1;
+    }
+
+    /* Verify explicit total-limit handling sets limit_hit and failed. */
+    memset(&st, 0, sizeof(st));
+    st.live_fd = -1;
+    st.ctrl_fd = -1;
+    st.shard.seg_max_bytes = 256;
+    st.shard.total_max_bytes = 600;
+    char lim_path[512];
+    snprintf(lim_path, sizeof(lim_path), "%s/lim.jsonl", tmpdir);
+    if (shard_open(&st, lim_path, "{\"ev\":\"meta\"") != 0) {
+        fprintf(stderr, "shard_rollover_self_test: limit shard_open failed\n");
+        rmdir(tmpdir);
+        return 1;
+    }
+    for (int i = 0; i < 20; i++) {
+        char line[160];
+        int ln = snprintf(line, sizeof(line), "{\"seq\":%04d,\"pad\":\"%s\"}\n", i, pad);
+        shard_write_line(&st, line, (size_t)ln, 0);
+    }
+    shard_close(&st);
+    if (!st.shard.limit_hit || !st.shard.failed || st.shard.dropped == 0) {
+        fprintf(stderr,
+                "shard_rollover_self_test: total limit not triggered (limit_hit=%d failed=%d "
+                "dropped=%llu)\n",
+                st.shard.limit_hit, st.shard.failed, (unsigned long long)st.shard.dropped);
+        fail = 1;
+    }
+    n_ents = scandir(tmpdir, &ents, NULL, alphasort);
+    if (n_ents >= 0) {
+        for (int i = 0; i < n_ents; i++) {
+            const char *name = ents[i]->d_name;
+            size_t nlen = strlen(name);
+            if (nlen > 6 && strcmp(name + nlen - 6, ".jsonl") == 0) {
+                char full[768];
+                snprintf(full, sizeof(full), "%s/%s", tmpdir, name);
+                unlink(full);
+            }
+            free(ents[i]);
+        }
+        free(ents);
+    }
+    rmdir(tmpdir);
+    return fail;
+}
+
 static int run_self_test(void) {
     if (mp_roundtrip_test() != 0) return 1;
     if (ahnum_test() != 0) return 1;
     if (captured_init_test() != 0) return 1;
     if (ctrl_self_test() != 0) return 1;
     if (client_parity_self_test() != 0) return 1;
+    if (shard_rollover_self_test() != 0) return 1;
     fprintf(stderr,
-            "kn_krunker self-test: OK (msgpack roundtrip, ahNum trailer, captured init frame, ctrl socket, client parity)\n");
+            "kn_krunker self-test: OK (msgpack roundtrip, ahNum trailer, captured init frame, ctrl socket, client parity, shard rollover)\n");
     return 0;
 }
 
