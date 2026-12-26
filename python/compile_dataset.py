@@ -15,9 +15,10 @@ import math
 import os
 import re
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -56,8 +57,18 @@ REQUIRED_FIELDS = (
 
 
 def _check_finite_float(val: Any, name: str, path: Path, lineno: int) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float)):
-        raise ValueError(f"{path}:{lineno}: field '{name}' must be numeric, got {type(val).__name__}")
+    t = type(val)
+    if t is float:
+        if not math.isfinite(val) or abs(val) > 1e30:
+            raise ValueError(f"{path}:{lineno}: field '{name}' is non-finite or out of float32 range ({val!r})")
+        return val
+    if t is int:
+        fv = float(val)
+        if not math.isfinite(fv) or abs(fv) > 1e30:
+            raise ValueError(f"{path}:{lineno}: field '{name}' is non-finite or out of float32 range ({val!r})")
+        return fv
+    if t is bool or not isinstance(val, (int, float)):
+        raise ValueError(f"{path}:{lineno}: field '{name}' must be numeric, got {t.__name__}")
     fv = float(val)
     if not math.isfinite(fv) or abs(fv) > 1e30:
         raise ValueError(f"{path}:{lineno}: field '{name}' is non-finite or out of float32 range ({val!r})")
@@ -65,9 +76,19 @@ def _check_finite_float(val: Any, name: str, path: Path, lineno: int) -> float:
 
 
 def _check_vec3(val: Any, name: str, path: Path, lineno: int) -> List[float]:
-    if not isinstance(val, list) or len(val) != 3:
-        raise ValueError(f"{path}:{lineno}: field '{name}' must be a 3-element list")
-    return [_check_finite_float(val[i], f"{name}[{i}]", path, lineno) for i in range(3)]
+    if type(val) is not list or len(val) != 3:
+        if not isinstance(val, list) or len(val) != 3:
+            raise ValueError(f"{path}:{lineno}: field '{name}' must be a 3-element list")
+    v0, v1, v2 = val[0], val[1], val[2]
+    if type(v0) is float and type(v1) is float and type(v2) is float:
+        if math.isfinite(v0) and math.isfinite(v1) and math.isfinite(v2):
+            if abs(v0) <= 1e30 and abs(v1) <= 1e30 and abs(v2) <= 1e30:
+                return val
+    return [
+        _check_finite_float(v0, f"{name}[0]", path, lineno),
+        _check_finite_float(v1, f"{name}[1]", path, lineno),
+        _check_finite_float(v2, f"{name}[2]", path, lineno),
+    ]
 
 
 def _is_verified_human(rec: Dict[str, Any]) -> Tuple[bool, str]:
@@ -263,6 +284,276 @@ def append_nonce_ledger(ledger_path: Path, new_entries: Dict[str, str]) -> None:
         os.fsync(fh.fileno())
 
 
+def _validate_episode_stream_slim(
+    key: Tuple[str, str, int],
+    recs: List[tuple],
+    seen_nonces_by_match: Dict[str, str],
+    require_human_proof: bool = False,
+    quarantine_reasons: Dict[str, int] | None = None,
+) -> List[tuple]:
+    """Same semantics as _validate_episode_stream but on slim IPC tuples."""
+    prev_t_ms: int | None = None
+    seen_seqs: set[int] = set()
+    ep_nonce: str | None = None
+    match_id = key[0]
+    kept: List[tuple] = []
+    # Tuple layout:
+    # 0:tick, 1:input_seq_or_None, 2:t_ms_or_None, 3:map_idx, 4:tick_rate, 5:mode_id,
+    # 6:client_dt_ms, 7:px, 8:py, 9:pz, 10:vx, 11:vy, 12:vz, 13:yaw, 14:pitch,
+    # 15:move_dir, 16:input_mask, 17:on_ground, 18:did_jump, 19:jump_occ, 20:dwell_ms,
+    # 21:crouch_val, 22:slide_timer, 23:aim_val, 24:hp, 25:dmg_taken, 26:dmg_dealt,
+    # 27:proof_ok, 28:proof_nonce, 29:row_nonce
+    for r in recs:
+        if require_human_proof:
+            if not r[27]:
+                raise ValueError(f"episode {key}: human_proof missing or crypto_verified != true")
+            nonce = r[28]
+            if not isinstance(nonce, str) or len(nonce.strip()) < 8:
+                raise ValueError(f"episode {key}: missing or invalid session_nonce")
+            row_nonce = r[29]
+            if row_nonce is not None and row_nonce != nonce:
+                raise ValueError(f"episode {key}: session_nonce mismatch between row ({row_nonce!r}) and human_proof ({nonce!r})")
+            if ep_nonce is None:
+                ep_nonce = nonce
+                prev_match = seen_nonces_by_match.get(nonce)
+                if prev_match is not None and prev_match != match_id:
+                    raise ValueError(f"episode {key}: replayed session_nonce {nonce!r} already used by match {prev_match!r}")
+                seen_nonces_by_match[nonce] = match_id
+            elif nonce != ep_nonce:
+                raise ValueError(f"episode {key}: session_nonce changed mid-episode ({nonce!r} != {ep_nonce!r})")
+        t_val = r[2]
+        if t_val is not None:
+            if prev_t_ms is not None and t_val < prev_t_ms:
+                if quarantine_reasons is not None:
+                    _bump_reason(quarantine_reasons, "non_monotonic_t_ms")
+                continue
+            prev_t_ms = t_val
+        seq_val = r[1]
+        if seq_val is not None:
+            if seq_val in seen_seqs:
+                if quarantine_reasons is not None:
+                    _bump_reason(quarantine_reasons, "duplicate_input_seq")
+                continue
+            seen_seqs.add(seq_val)
+        kept.append(r)
+    return kept
+
+
+def _parse_single_shard(
+    p: Path,
+    human_only: bool,
+    hmac_key: bytes | None,
+    allow_unsigned_insecure: bool,
+) -> Tuple[Dict[str, Any], Dict[Tuple[str, str, int], List[tuple]], bool, int, int, int, Dict[str, int]]:
+    """Parse, validate, verify HMAC, extract slim row tuples, and SHA-256 hash in one pass."""
+    grouped: Dict[Tuple[str, str, int], List[tuple]] = {}
+    shard_rows = 0
+    shard_raw_rows = 0
+    shard_hmac_verified = 0
+    shard_max_dropped = 0
+    shard_max_dedup = 0
+    shard_ds_flagged_rows = 0
+    shard_skipped = 0
+    shard_any_synthetic = False
+    shard_reasons: Dict[str, int] = {}
+
+    hasher = hashlib.sha256()
+    is_gz = p.suffix == ".gz"
+    _loads = json.loads
+    _req = REQUIRED_FIELDS
+    _opt_fields = ("crouch_val", "slide_timer", "aim_val")
+
+    with open(p, "rb") as raw_fh:
+        if is_gz:
+            data = raw_fh.read()
+            hasher.update(data)
+            import io
+
+            fh = gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb")
+        else:
+            fh = raw_fh
+        try:
+            for lineno, raw_line in enumerate(fh, start=1):
+                if not is_gz:
+                    hasher.update(raw_line)
+                raw_stripped = raw_line.strip()
+                if not raw_stripped:
+                    continue
+                shard_raw_rows += 1
+                try:
+                    line = raw_stripped.decode("utf-8")
+                    rec = _loads(line)
+                except (UnicodeDecodeError, ValueError):
+                    _bump_reason(shard_reasons, "malformed_json")
+                    shard_skipped += 1
+                    continue
+                if type(rec) is not dict:
+                    _bump_reason(shard_reasons, "non_object_json")
+                    shard_skipped += 1
+                    continue
+                if rec.get("schema_version") != 2:
+                    raise ValueError(f"{p}:{lineno}: invalid schema_version {rec.get('schema_version')!r} (expected 2)")
+                if not all(k in rec for k in _req):
+                    _bump_reason(shard_reasons, "missing_required_fields")
+                    shard_skipped += 1
+                    continue
+                try:
+                    p3 = _check_vec3(rec["pos"], "pos", p, lineno)
+                    v3 = _check_vec3(rec["vel"], "vel", p, lineno)
+                    yaw_v = _check_finite_float(rec["yaw"], "yaw", p, lineno)
+                    pitch_v = _check_finite_float(rec["pitch"], "pitch", p, lineno)
+                    dt_v = _check_finite_float(rec["client_dt_ms"], "client_dt_ms", p, lineno)
+                    im = rec["input_mask"]
+                    if type(im) is not int:
+                        raise ValueError(f"{p}:{lineno}: field 'input_mask' must be an int, got {type(im).__name__}")
+                    hp_v = rec.get("hp")
+                    if hp_v is not None:
+                        _check_finite_float(hp_v, "hp", p, lineno)
+                    mid = rec.get("mode_id")
+                    if mid is not None:
+                        if type(mid) is not int or not (0 <= mid < 38):
+                            raise ValueError(f"{p}:{lineno}: mode_id out of range (expected int 0..37, got {mid!r})")
+                    for opt in _opt_fields:
+                        ov = rec.get(opt)
+                        if ov is not None:
+                            _check_finite_float(ov, opt, p, lineno)
+                    je = rec.get("jump_event")
+                    if isinstance(je, dict):
+                        gd = je.get("ground_dwell_ms")
+                        if gd is not None:
+                            _check_finite_float(gd, "jump_event.ground_dwell_ms", p, lineno)
+                except ValueError:
+                    _bump_reason(shard_reasons, "non_finite_or_invalid_numeric")
+                    shard_skipped += 1
+                    continue
+                if rec.get("synthetic", True) is not False:
+                    shard_any_synthetic = True
+                if rec.get("god_mode", False) or rec.get("noclip", False):
+                    _bump_reason(shard_reasons, "god_mode_or_noclip")
+                    shard_skipped += 1
+                    continue
+                q_reason, rep_ds, rep_dedup = _validate_record_integrity(rec, p, lineno)
+                if rep_ds > shard_max_dropped:
+                    shard_max_dropped = rep_ds
+                if rep_ds > 0:
+                    shard_ds_flagged_rows += 1
+                if rep_dedup > shard_max_dedup:
+                    shard_max_dedup = rep_dedup
+                if q_reason is not None:
+                    _bump_reason(shard_reasons, q_reason)
+                    shard_skipped += 1
+                    continue
+                claims_signed = _row_claims_signed(rec)
+                if not allow_unsigned_insecure and (human_only or claims_signed):
+                    if hmac_key is None:
+                        raise ValueError(
+                            f"{p}:{lineno}: shard claims signed data (or --human-only is set) "
+                            "but no HMAC key was provided; pass --hmac-key-file or --allow-unsigned-insecure"
+                        )
+                    if claims_signed:
+                        verify_row_hmac(line, rec, hmac_key, p, lineno)
+                        shard_hmac_verified += 1
+                if human_only:
+                    ok_human, h_reason = _is_verified_human(rec)
+                    if not ok_human:
+                        _bump_reason(shard_reasons, h_reason)
+                        shard_skipped += 1
+                        continue
+                if not allow_unsigned_insecure and human_only and not claims_signed:
+                    verify_row_hmac(line, rec, hmac_key, p, lineno)
+                    shard_hmac_verified += 1
+
+                pid = int(rec["player_id"])
+                key = (str(rec["match_id"]), str(rec["round_id"]), pid)
+                taken = 0
+                dealt = 0
+                evs = rec.get("damage_events") or rec.get("events")
+                if evs:
+                    for ev in evs:
+                        if isinstance(ev, dict) and ev.get("type") in ("damage", "hit"):
+                            amt = int(ev.get("amount", 0))
+                            if int(ev.get("target_id", -1)) == pid:
+                                taken += amt
+                            if int(ev.get("source_id", -1)) == pid:
+                                dealt += amt
+                if isinstance(je, dict):
+                    j_occ = True
+                    dwell = je.get("ground_dwell_ms")
+                    dwell_f = float("nan") if dwell is None else float(dwell)
+                else:
+                    j_occ = False
+                    dwell_f = float("nan")
+                proof = rec.get("human_proof")
+                proof_ok = isinstance(proof, dict) and proof.get("crypto_verified") is True
+                proof_nonce = proof.get("session_nonce") if isinstance(proof, dict) else None
+                row_nonce = rec.get("session_nonce")
+                seq_raw = rec.get("input_seq")
+                t_raw = rec.get("t_ms")
+
+                slim = (
+                    int(rec.get("tick", 0)),
+                    int(seq_raw) if seq_raw is not None else None,
+                    int(t_raw) if t_raw is not None else None,
+                    int(rec.get("map_index", 0)),
+                    int(rec.get("tick_rate_hz", 30)),
+                    int(rec.get("mode_id", 0)),
+                    float(dt_v),
+                    float(p3[0]),
+                    float(p3[1]),
+                    float(p3[2]),
+                    float(v3[0]),
+                    float(v3[1]),
+                    float(v3[2]),
+                    float(yaw_v),
+                    float(pitch_v),
+                    int(rec.get("move_dir", -1)),
+                    int(im),
+                    bool(rec.get("on_ground", True)),
+                    bool(rec.get("did_jump", False)),
+                    j_occ,
+                    dwell_f,
+                    float(rec.get("crouch_val", 1.0 if rec.get("crouching", False) else 0.0)),
+                    float(rec.get("slide_timer", 0.0)),
+                    float(rec.get("aim_val", 1.0)),
+                    int(rec.get("hp", 100)),
+                    taken,
+                    dealt,
+                    proof_ok,
+                    proof_nonce,
+                    row_nonce,
+                )
+                bucket = grouped.get(key)
+                if bucket is None:
+                    grouped[key] = [slim]
+                else:
+                    bucket.append(slim)
+                shard_rows += 1
+        finally:
+            if is_gz:
+                fh.close()
+
+    meta = {
+        "path": str(p),
+        "raw_rows": shard_raw_rows,
+        "rows": shard_rows,
+        "quarantined_rows": shard_raw_rows - shard_rows,
+        "quarantine_reasons": shard_reasons,
+        "hmac_verified_rows": shard_hmac_verified,
+        "dropped_samples_reported": shard_max_dropped,
+        "dropped_samples_flagged_rows": shard_ds_flagged_rows,
+        "dedup_skipped_reported": shard_max_dedup,
+        "sha256": hasher.hexdigest(),
+    }
+    return meta, grouped, shard_any_synthetic, shard_skipped, shard_raw_rows, shard_hmac_verified, shard_reasons
+
+
+def _compile_worker(
+    args: Tuple[str, bool, bytes | None, bool],
+) -> Tuple[Dict[str, Any], Dict[Tuple[str, str, int], List[tuple]], bool, int, int, int, Dict[str, int]]:
+    p_str, human_only, hmac_key, allow_unsigned = args
+    return _parse_single_shard(Path(p_str), human_only, hmac_key, allow_unsigned)
+
+
 def compile_shards(
     input_paths: List[Path],
     output_npz: Path,
@@ -270,6 +561,7 @@ def compile_shards(
     hmac_key: bytes | None = None,
     nonce_ledger: Path | None = None,
     allow_unsigned_insecure: bool = False,
+    workers: int = 0,
 ) -> Dict[str, Any]:
     if allow_unsigned_insecure:
         print(
@@ -294,120 +586,37 @@ def compile_shards(
     any_synthetic = False
     ledger_nonces = load_nonce_ledger(nonce_ledger)
 
-    for p in input_paths:
-        shard_rows = 0
-        shard_raw_rows = 0
-        shard_hmac_verified = 0
-        shard_max_dropped = 0
-        shard_max_dedup = 0
-        shard_ds_flagged_rows = 0
-        shard_reasons: Dict[str, int] = {}
-        with open_jsonl(p) as fh:
-            for lineno, line in enumerate(fh, start=1):
-                line = line.strip()
-                if not line:
-                    continue
-                total_raw_rows += 1
-                shard_raw_rows += 1
-                rec = json.loads(line)
-                if not isinstance(rec, dict):
-                    _bump_reason(shard_reasons, "non_object_json")
-                    _bump_reason(global_quarantine_reasons, "non_object_json")
-                    skipped_rows += 1
-                    continue
-                if rec.get("schema_version") != 2:
-                    raise ValueError(f"{p}:{lineno}: invalid schema_version {rec.get('schema_version')!r} (expected 2)")
-                missing = [k for k in REQUIRED_FIELDS if k not in rec]
-                if missing:
-                    _bump_reason(shard_reasons, "missing_required_fields")
-                    _bump_reason(global_quarantine_reasons, "missing_required_fields")
-                    skipped_rows += 1
-                    continue
-                try:
-                    _check_vec3(rec["pos"], "pos", p, lineno)
-                    _check_vec3(rec["vel"], "vel", p, lineno)
-                    _check_finite_float(rec["yaw"], "yaw", p, lineno)
-                    _check_finite_float(rec["pitch"], "pitch", p, lineno)
-                    _check_finite_float(rec["client_dt_ms"], "client_dt_ms", p, lineno)
-                    if isinstance(rec["input_mask"], bool) or not isinstance(rec["input_mask"], int):
-                        raise ValueError(f"{p}:{lineno}: field 'input_mask' must be an int, got {type(rec['input_mask']).__name__}")
-                    if "hp" in rec and rec["hp"] is not None:
-                        _check_finite_float(rec["hp"], "hp", p, lineno)
-                    if "mode_id" in rec and rec["mode_id"] is not None:
-                        mid = rec["mode_id"]
-                        if isinstance(mid, bool) or not isinstance(mid, int) or not (0 <= mid < 38):
-                            raise ValueError(f"{p}:{lineno}: mode_id out of range (expected int 0..37, got {mid!r})")
-                    for opt in ("crouch_val", "slide_timer", "aim_val"):
-                        if opt in rec and rec[opt] is not None:
-                            _check_finite_float(rec[opt], opt, p, lineno)
-                    je = rec.get("jump_event")
-                    if isinstance(je, dict) and je.get("ground_dwell_ms") is not None:
-                        _check_finite_float(je["ground_dwell_ms"], "jump_event.ground_dwell_ms", p, lineno)
-                except ValueError:
-                    _bump_reason(shard_reasons, "non_finite_or_invalid_numeric")
-                    _bump_reason(global_quarantine_reasons, "non_finite_or_invalid_numeric")
-                    skipped_rows += 1
-                    continue
-                if rec.get("synthetic", True) is not False:
-                    any_synthetic = True
-                if rec.get("god_mode", False) or rec.get("noclip", False):
-                    _bump_reason(shard_reasons, "god_mode_or_noclip")
-                    _bump_reason(global_quarantine_reasons, "god_mode_or_noclip")
-                    skipped_rows += 1
-                    continue
-                q_reason, rep_ds, rep_dedup = _validate_record_integrity(rec, p, lineno)
-                if rep_ds > shard_max_dropped:
-                    shard_max_dropped = rep_ds
-                if rep_ds > 0:
-                    shard_ds_flagged_rows += 1
-                if rep_dedup > shard_max_dedup:
-                    shard_max_dedup = rep_dedup
-                if q_reason is not None:
-                    _bump_reason(shard_reasons, q_reason)
-                    _bump_reason(global_quarantine_reasons, q_reason)
-                    skipped_rows += 1
-                    continue
-                claims_signed = _row_claims_signed(rec)
-                if not allow_unsigned_insecure and (human_only or claims_signed):
-                    if hmac_key is None:
-                        raise ValueError(
-                            f"{p}:{lineno}: shard claims signed data (or --human-only is set) "
-                            "but no HMAC key was provided; pass --hmac-key-file or --allow-unsigned-insecure"
-                        )
-                    if claims_signed:
-                        verify_row_hmac(line, rec, hmac_key, p, lineno)
-                        shard_hmac_verified += 1
-                        total_hmac_verified += 1
-                if human_only:
-                    ok_human, h_reason = _is_verified_human(rec)
-                    if not ok_human:
-                        _bump_reason(shard_reasons, h_reason)
-                        _bump_reason(global_quarantine_reasons, h_reason)
-                        skipped_rows += 1
-                        continue
-                if not allow_unsigned_insecure and human_only and not claims_signed:
-                    verify_row_hmac(line, rec, hmac_key, p, lineno)
-                    shard_hmac_verified += 1
-                    total_hmac_verified += 1
-                match_id = str(rec["match_id"])
-                round_id = str(rec["round_id"])
-                player_id = int(rec["player_id"])
-                grouped.setdefault((match_id, round_id, player_id), []).append(rec)
-                shard_rows += 1
-        shard_meta.append(
-            {
-                "path": str(p),
-                "raw_rows": shard_raw_rows,
-                "rows": shard_rows,
-                "quarantined_rows": shard_raw_rows - shard_rows,
-                "quarantine_reasons": shard_reasons,
-                "hmac_verified_rows": shard_hmac_verified,
-                "dropped_samples_reported": shard_max_dropped,
-                "dropped_samples_flagged_rows": shard_ds_flagged_rows,
-                "dedup_skipped_reported": shard_max_dedup,
-                "sha256": sha256_file(p),
-            }
-        )
+    if workers > 0:
+        n_workers = min(workers, len(input_paths))
+    else:
+        cpu = os.cpu_count() or 1
+        n_workers = 1 if len(input_paths) <= 1 else min(len(input_paths), max(1, min(8, cpu // 2)))
+
+    if n_workers <= 1:
+        parsed_results = [
+            _parse_single_shard(p, human_only, hmac_key, allow_unsigned_insecure)
+            for p in input_paths
+        ]
+    else:
+        tasks = [(str(p), human_only, hmac_key, allow_unsigned_insecure) for p in input_paths]
+        with ProcessPoolExecutor(max_workers=n_workers) as pool:
+            parsed_results = list(pool.map(_compile_worker, tasks))
+
+    for meta_i, grp_i, syn_i, skip_i, raw_i, hmac_i, reasons_i in parsed_results:
+        shard_meta.append(meta_i)
+        if syn_i:
+            any_synthetic = True
+        skipped_rows += skip_i
+        total_raw_rows += raw_i
+        total_hmac_verified += hmac_i
+        for rk, rv in reasons_i.items():
+            global_quarantine_reasons[rk] = global_quarantine_reasons.get(rk, 0) + rv
+        for gk, gv in grp_i.items():
+            bucket = grouped.get(gk)
+            if bucket is None:
+                grouped[gk] = gv
+            else:
+                bucket.extend(gv)
 
     if not grouped:
         raise ValueError(
@@ -445,12 +654,12 @@ def compile_shards(
     seen_nonces_by_match: Dict[str, str] = dict(ledger_nonces)
     new_ledger_nonces: Dict[str, str] = {}
     for key in sorted(grouped.keys()):
-        recs = sorted(grouped[key], key=lambda r: (int(r.get("tick", 0)), int(r.get("input_seq", 0))))
+        recs = sorted(grouped[key], key=lambda r: (r[0], r[1] if r[1] is not None else 0))
         if human_only and nonce_ledger is not None:
-            ep_n = (recs[0].get("human_proof") or {}).get("session_nonce")
+            ep_n = recs[0][28]
             if isinstance(ep_n, str) and ep_n in ledger_nonces:
                 raise ValueError(f"episode {key}: replayed session_nonce {ep_n!r} already recorded in nonce ledger (match {ledger_nonces[ep_n]!r})")
-        recs = _validate_episode_stream(
+        recs = _validate_episode_stream_slim(
             key,
             recs,
             seen_nonces_by_match,
@@ -460,58 +669,35 @@ def compile_shards(
         if not recs:
             continue
         if human_only and nonce_ledger is not None:
-            ep_n = (recs[0].get("human_proof") or {}).get("session_nonce")
+            ep_n = recs[0][28]
             if isinstance(ep_n, str) and ep_n not in ledger_nonces:
                 new_ledger_nonces[ep_n] = key[0]
         ep_starts.append(cursor)
         ep_lengths.append(len(recs))
-        ep_map_idx.append(int(recs[0].get("map_index", 0)))
-        ep_tick_rate.append(int(recs[0].get("tick_rate_hz", 30)))
-        ep_mode_id.append(int(recs[0].get("mode_id", 0)))
-        pid = key[2]
+        ep_map_idx.append(recs[0][3])
+        ep_tick_rate.append(recs[0][4])
+        ep_mode_id.append(recs[0][5])
 
         for r in recs:
-            ticks.append(int(r.get("tick", 0)))
-            t_ms.append(int(r.get("t_ms", 0)))
-            client_dt_ms.append(float(r.get("client_dt_ms", 16.6667)))
-            p3 = r.get("pos", [0.0, 0.0, 0.0])
-            v3 = r.get("vel", [0.0, 0.0, 0.0])
-            pos_list.append([float(p3[0]), float(p3[1]), float(p3[2])])
-            vel_list.append([float(v3[0]), float(v3[1]), float(v3[2])])
-            yaws.append(float(r.get("yaw", 0.0)))
-            pitches.append(float(r.get("pitch", 0.0)))
-            move_dirs.append(int(r.get("move_dir", -1)))
-            input_masks.append(int(r.get("input_mask", 0)))
-            on_grounds.append(bool(r.get("on_ground", True)))
-            did_jumps.append(bool(r.get("did_jump", False)))
-
-            je = r.get("jump_event")
-            if isinstance(je, dict):
-                jump_occurred.append(True)
-                dwell = je.get("ground_dwell_ms")
-                ground_dwell_ms.append(float("nan") if dwell is None else float(dwell))
-            else:
-                jump_occurred.append(False)
-                ground_dwell_ms.append(float("nan"))
-
-            crouch_vals.append(float(r.get("crouch_val", 1.0 if r.get("crouching", False) else 0.0)))
-            slide_timers.append(float(r.get("slide_timer", 0.0)))
-            aim_vals.append(float(r.get("aim_val", 1.0)))
-            hps.append(int(r.get("hp", 100)))
-
-            taken = 0
-            dealt = 0
-            for ev in r.get("damage_events") or r.get("events") or []:
-                if not isinstance(ev, dict):
-                    continue
-                if ev.get("type") in ("damage", "hit"):
-                    amt = int(ev.get("amount", 0))
-                    if int(ev.get("target_id", -1)) == pid:
-                        taken += amt
-                    if int(ev.get("source_id", -1)) == pid:
-                        dealt += amt
-            dmg_taken.append(taken)
-            dmg_dealt.append(dealt)
+            ticks.append(r[0])
+            t_ms.append(r[2] if r[2] is not None else 0)
+            client_dt_ms.append(r[6])
+            pos_list.append([r[7], r[8], r[9]])
+            vel_list.append([r[10], r[11], r[12]])
+            yaws.append(r[13])
+            pitches.append(r[14])
+            move_dirs.append(r[15])
+            input_masks.append(r[16])
+            on_grounds.append(r[17])
+            did_jumps.append(r[18])
+            jump_occurred.append(r[19])
+            ground_dwell_ms.append(r[20])
+            crouch_vals.append(r[21])
+            slide_timers.append(r[22])
+            aim_vals.append(r[23])
+            hps.append(r[24])
+            dmg_taken.append(r[25])
+            dmg_dealt.append(r[26])
             cursor += 1
 
     meta = {
@@ -578,6 +764,7 @@ def main() -> int:
         action="store_true",
         help="INSECURE: bypass mandatory HMAC-SHA256 signature verification (marks output provisional only)",
     )
+    p.add_argument("--workers", type=int, default=0, help="Worker processes for parallel shard parsing (0=auto)")
     args = p.parse_args()
 
     hmac_key = load_hmac_key(args.hmac_key_file)
@@ -588,6 +775,7 @@ def main() -> int:
         hmac_key=hmac_key,
         nonce_ledger=args.nonce_ledger,
         allow_unsigned_insecure=args.allow_unsigned_insecure,
+        workers=args.workers,
     )
     print(
         f"[compile] wrote {meta['output_npz']} ({meta['output_bytes']} bytes, "

@@ -1,279 +1,1171 @@
-# KrunkBots self-contained single-cell Colab T4 bootstrap (KRBOT1: 48->128->64->14, 15,438 params)
-# Paste this entire cell into a Google Colab notebook (Runtime -> T4 GPU).
-# Zero /home/dev paths, zero npm, zero local wheels required.
+# KrunkBots 5-Worker Continuous Google Colab Ultra GPU Bootstrap
+# (KRBOT1: 48->128->64->14, 15,438 params, Wave 1 o[38..47] + return-fire + 4 aux heads)
+# Default KRUNKBOTS_WORKERS=5 (runs all 5 workers in parallel inside 1 Colab GPU session).
+# Zero OAuth; uses HTTPS endpoints for data and checkpoints.
+# Zero /home/dev paths, zero npm, zero repo checkout required.
 
-import base64, glob, gzip, hashlib, json, os, struct, subprocess, sys
+import base64, concurrent.futures, gzip, hashlib, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
 import torch
 
-# --- 0. Configuration (override via env vars or edit directly) ---
-RUN_NAME = os.environ.get("KRUNKBOTS_RUN_NAME", "krbot1_run_01")
-POLICY_ARCH = os.environ.get("KRUNKBOTS_POLICY_ARCH", "krbot1")  # "krbot1" (15,438p) or "krbot2" (18,814p)
-MODE_KEY = os.environ.get("KRUNKBOTS_MODE_KEY", "")              # e.g. "", "ffa", "point", "ctf"
-MODE_ID = int(os.environ.get("KRUNKBOTS_MODE_ID", "0"))          # 0..37
-WARM_START_KRBOT1 = os.environ.get("KRUNKBOTS_WARM_START_KRBOT1", "")  # optional KRBOT1 .krbot/.json for krbot2 warm-start
-DRIVE_SUBDIR = os.environ.get("KRUNKBOTS_DRIVE_SUBDIR", "krunkbots")
-DRIVE_FOLDER_ID = os.environ.get("KRUNKBOTS_DRIVE_FOLDER_ID", "MyDrive/krunkbots")
-DATASET_FILENAME = os.environ.get("KRUNKBOTS_DATASET_FILE", "train.npz")
-REFERENCE_FILENAME = os.environ.get("KRUNKBOTS_REFERENCE_FILE", "human_ref_holdout.npz")
-BATCH_SIZE = int(os.environ.get("KRUNKBOTS_BATCH_SIZE", "256"))
-BC_EPOCHS = int(os.environ.get("KRUNKBOTS_BC_EPOCHS", "30"))
-REFINE_MODE = os.environ.get("KRUNKBOTS_REFINE_MODE", "ppo")
-REFINE_EPOCHS = int(os.environ.get("KRUNKBOTS_REFINE_EPOCHS", "12"))
-TIME_BUDGET_SEC = float(os.environ.get("KRUNKBOTS_TIME_BUDGET_SEC", "10800"))
-
-# --- 1. Mount Google Drive (or fallback directory when run outside Colab) ---
 try:
-    from google.colab import drive
-    drive.mount("/content/drive", force_remount=False)
-    DRIVE_ROOT = Path("/content/drive/MyDrive") / DRIVE_SUBDIR
-    WORK_CODE = Path("/content/krunkbots_code")
+    import requests as _requests
 except ImportError:
-    DRIVE_ROOT = Path(os.environ.get("KRUNKBOTS_LOCAL_ROOT", "/tmp/krunkbots_colab_local"))
-    WORK_CODE = DRIVE_ROOT / "code"
+    _requests = None
 
+# --- 0. Worker configuration (override via env vars or edit here) ---
+RECIPES = [
+    {
+        "worker_id": 0,
+        "name": "combat_awbc_dagger",
+        "desc": "Combat AWBC/DAgger fire & aim mastery (high combat_los_weight)",
+        "bc_epochs": 24,
+        "refine_mode": "none",
+        "refine_epochs": 0,
+        "lr": "2e-4",
+        "anchor_coef": "0.02",
+        "aux_weight": "0.02",
+        "combat_los_weight": "12.0",
+        "fire_pos_weight": "1.5",
+        "aim_loss_weight": "1.5",
+        "tier_weights": "S:2.0,A:1.5,B:0.75,C:0.35,D:0.20",
+        "seed": 202600
+    },
+    {
+        "worker_id": 1,
+        "name": "anti_overfit_5ag",
+        "desc": "5-agent anti-overfit generalization (stronger KL anchor, conservative LR)",
+        "bc_epochs": 20,
+        "refine_mode": "none",
+        "refine_epochs": 0,
+        "lr": "1e-4",
+        "anchor_coef": "0.08",
+        "aux_weight": "0.03",
+        "combat_los_weight": "6.0",
+        "fire_pos_weight": "1.2",
+        "aim_loss_weight": "1.2",
+        "tier_weights": "S:2.0,A:1.5,B:0.75,C:0.35,D:0.20",
+        "seed": 202611
+    },
+    {
+        "worker_id": 2,
+        "name": "sa_human_movement",
+        "desc": "S/A-tier human movement/rhythm regularization with combat backbone",
+        "bc_epochs": 24,
+        "refine_mode": "none",
+        "refine_epochs": 0,
+        "lr": "1.5e-4",
+        "anchor_coef": "0.04",
+        "aux_weight": "0.08",
+        "combat_los_weight": "8.0",
+        "fire_pos_weight": "1.3",
+        "aim_loss_weight": "1.3",
+        "tier_weights": "S:3.0,A:2.0,B:0.50,C:0.20,D:0.10",
+        "seed": 202622
+    },
+    {
+        "worker_id": 3,
+        "name": "high_aggression_combat",
+        "desc": "High shot volume & aggressive tracking for hard/expert lobbies",
+        "bc_epochs": 28,
+        "refine_mode": "none",
+        "refine_epochs": 0,
+        "lr": "2.5e-4",
+        "anchor_coef": "0.015",
+        "aux_weight": "0.015",
+        "combat_los_weight": "18.0",
+        "fire_pos_weight": "2.0",
+        "aim_loss_weight": "2.0",
+        "tier_weights": "S:2.0,A:1.5,B:0.75,C:0.35,D:0.20",
+        "seed": 202633
+    },
+    {
+        "worker_id": 4,
+        "name": "selfplay_ppo_explore",
+        "desc": "Anchored BC warm-start followed by PPO exploration refinement",
+        "bc_epochs": 12,
+        "refine_mode": "ppo",
+        "refine_epochs": 16,
+        "lr": "1e-4",
+        "anchor_coef": "0.05",
+        "aux_weight": "0.02",
+        "combat_los_weight": "10.0",
+        "fire_pos_weight": "1.4",
+        "aim_loss_weight": "1.4",
+        "tier_weights": "S:2.0,A:1.5,B:0.75,C:0.35,D:0.20",
+        "seed": 202644
+    }
+]
+_DEFAULT_WORKERS = "8" if torch.cuda.is_available() else "5"
+NUM_WORKERS = int(os.environ.get("KRUNKBOTS_WORKERS", _DEFAULT_WORKERS))
+if NUM_WORKERS < 1:
+    raise ValueError(f"KRUNKBOTS_WORKERS must be >= 1, got {NUM_WORKERS}")
+WORKER_INDEX = int(
+    os.environ.get(
+        "KRUNKBOTS_WORKER_INDEX",
+        os.environ.get("KRUNKBOTS_WORKER_ID", "0"),
+    )
+)
+if not (0 <= WORKER_INDEX < len(RECIPES)):
+    raise ValueError(f"KRUNKBOTS_WORKER_INDEX must be 0..{len(RECIPES)-1}, got {WORKER_INDEX}")
+
+_EXTRA_BC_RECIPE_CYCLE = [0, 2, 3, 1]
+if NUM_WORKERS == 1:
+    ACTIVE_SLOTS = [(0, WORKER_INDEX)]
+else:
+    _base = [(i, (WORKER_INDEX + i) % len(RECIPES)) for i in range(min(NUM_WORKERS, len(RECIPES)))]
+    _extra = [
+        (i, _EXTRA_BC_RECIPE_CYCLE[(i - len(RECIPES)) % len(_EXTRA_BC_RECIPE_CYCLE)])
+        for i in range(len(RECIPES), NUM_WORKERS)
+    ]
+    ACTIVE_SLOTS = _base + _extra
+ACTIVE_WORKER_IDS = [wid for _, wid in ACTIVE_SLOTS]
+
+DATA_URL = (
+    os.environ.get("KRUNKBOTS_DATA_URL")
+    or globals().get("KRUNKBOTS_DATA_URL")
+    or "https://krunkbots.int.eli.gift/data/"
+).rstrip("/") + "/"
+CKPT_URL = (
+    os.environ.get("KRUNKBOTS_CKPT_URL")
+    or globals().get("KRUNKBOTS_CKPT_URL")
+    or "https://krunkbots.int.eli.gift/ckpt"
+).rstrip("/")
+AUTH_TOKEN = os.environ.get("KRUNKBOTS_AUTH_TOKEN", "").strip()
+HTTP_TIMEOUT_SEC = float(os.environ.get("KRUNKBOTS_HTTP_TIMEOUT_SEC", "120"))
+UPLOAD_THREADS = max(1, int(os.environ.get("KRUNKBOTS_UPLOAD_THREADS", "12")))
+BC_EPOCH_MULT = max(1, int(os.environ.get("KRUNKBOTS_BC_EPOCH_MULT", "2" if torch.cuda.is_available() else "1")))
+MIX_CS2 = os.environ.get("KRUNKBOTS_MIX_CS2", "1").strip().lower() not in ("0", "false", "no")
+# Strictly clamp CS2 auxiliary combat/aim prior ratio/weight to [0.05, 0.15] (default 0.10).
+CS2_RATIO = max(0.05, min(0.15, float(os.environ.get("KRUNKBOTS_CS2_RATIO", "0.10"))))
+CS2_SOURCE_WEIGHTS = f"cs2_demo:{CS2_RATIO:.3f}"
+CS2_WEIGHT = CS2_RATIO
+CS2_SLOT_MASK_DESC = "neutral_sentinels_o9_o10_o29_36_o40_combat_prior_only"
+DRIVE_SUBDIR = os.environ.get("KRUNKBOTS_DRIVE_SUBDIR", "krunk-bots")
+CONTINUOUS = os.environ.get("KRUNKBOTS_CONTINUOUS", "1").strip().lower() not in ("0", "false", "no")
+MAX_ROUNDS = int(os.environ.get("KRUNKBOTS_MAX_ROUNDS", "0"))  # 0 = run forever
+ROUND_COOLDOWN_SEC = float(os.environ.get("KRUNKBOTS_ROUND_COOLDOWN_SEC", "2"))
+TIME_BUDGET_SEC = float(os.environ.get("KRUNKBOTS_TIME_BUDGET_SEC", "3600"))
+MAX_VRAM_GB = float(os.environ.get("KRUNKBOTS_MAX_VRAM_GB", "0"))  # 0 = full GPU VRAM
+KEEP_LOCAL_RUNS = int(os.environ.get("KRUNKBOTS_KEEP_LOCAL_RUNS", "2"))
+
+print(
+    f"[session] workers={NUM_WORKERS} active_ids={ACTIVE_WORKER_IDS} "
+    f"bc_epoch_mult={BC_EPOCH_MULT} upload_threads={UPLOAD_THREADS} "
+    f"mix_cs2={MIX_CS2} cs2_ratio={CS2_RATIO} cs2_weight={CS2_WEIGHT} "
+    f"continuous={CONTINUOUS} max_rounds={MAX_ROUNDS}"
+)
+print(f"[session] data_url={DATA_URL} ckpt_url={CKPT_URL}")
+for slot_idx, wid in ACTIVE_SLOTS:
+    print(f"[slot {slot_idx} w{wid}] name={RECIPES[wid]['name']} desc={RECIPES[wid]['desc']}")
+
+# --- 1. Local workspace paths (no Drive OAuth) ---
+if "KRUNKBOTS_LOCAL_ROOT" in os.environ:
+    WORK_ROOT = Path(os.environ["KRUNKBOTS_LOCAL_ROOT"])
+elif Path("/content").is_dir():
+    WORK_ROOT = Path("/content/krunkbots")
+else:
+    WORK_ROOT = Path("/tmp/krunkbots_colab_local")
+
+WORK_CODE = WORK_ROOT / "code"
+LOCAL_DATA = WORK_ROOT / "data"
 WORK_CODE.mkdir(parents=True, exist_ok=True)
-ROOT_DATASETS_DIR = DRIVE_ROOT / "datasets"
-DATASETS_DIR = (ROOT_DATASETS_DIR / "modes" / MODE_KEY) if MODE_KEY else ROOT_DATASETS_DIR
-SHARDS_DIR = DATASETS_DIR / "shards"
-OUTPUT_DIR = DRIVE_ROOT / "runs" / RUN_NAME
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+LOCAL_DATA.mkdir(parents=True, exist_ok=True)
 
-# --- 2. Materialize embedded trainer.py and compile_dataset.py (no repo checkout needed) ---
+# --- 2. Materialize embedded trainer.py, compile_dataset.py, model_soup.py, epoch_arena_tournament.py ---
 EMBEDDED_FILES = {
-    "trainer.py": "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",
-    "compile_dataset.py": "H4sIAAAAAAAC/7VbbXPjthH+rl+BsHNz5FSmfXbjZDRRZ9ommaZN0jRJO9NqNCxNQhbPfAtAySer/u/dXQAE+Cbr3PY++ERg37BYLB4swV99crmT4vIuKy95uWf1odlW5c3M87w/VEWd5Zztr1kj4vc8aSpxYH/66S/ff8v88L2sypxVgqlf4f1TwOQ2FqlkWdlULAFuwaXkKft+V/xwYGFZP7G7XZnmXIaz2Xdxk2y5ZP+63FYFv0z5/lKK5PJB7MqHu6qRl2mVyEurOJJAXsRhkf6LSWjKqpJdh9eMf4iTJj+EaPFsthFVwaJos2t2gkcRy4q6Eg2Ly7JqYuSRs5lpE/d1LCQ3z/dPWW1+b2O5zbM784gjNL+LuNma3/IglcY0bniTFdzoM89zhn+fqpIruhqYQa4h+wFlUUdzqLPy3rT/rjzM2ZdZ0szZt5mEvz/v6py3lpe7oj6wWLKyns1mKd+g468/vY02MF0+6liQ6IBd/JbJRixmDP5t2dKMK1T0fkAdj1mzZVXNS2KdM0/ceQGK32wVJ/7bwEwnW5gbmF2WNVz4eVzcpfECqELB49S//fTTm9tgzu48L7B8pDnc1egRnwQopYLDDJXQteUf0uyeywasUYNBUyIKKncsC5cN5yrsmNx4c8bLpErBjUtv12wuPodBZBtyeSh3m032gS2XzINA9RjPJWcv84NBP37117998+NXX0Zff/PVt1/+BD70yRBPhWO050JCWHlz1dpkyUP7Oyqk2x4J8EG0fTJtSZ7xsolSl67AVRFlqXkWFSwY57nO4wMXbkPV8u55bn4e4seWIAOJ5iEr6x2oi2VrZFVG96SkJZHRdlfE7YhktRMJb58OZbOF0E6gwcxXBJ6A0W2yEuIi2uRV3Pj7OF+oMC7jgi8wCufMzuac5VnJy2qBuYLClNjUHMOkZTIrZROXCUdJEFNVlQeYbGAZDzp9kDFXAgIn8kScwST/Pc53/CshKuFvvCNa8Lw4KuXPELsZz1P29ohGPr9lxU427I7jAuMiS+bsHtQdYW2SpiCMIiSMomdPBfFmD/HQDjgw1qORmCbCTCqn+Jv9f2dYBmu9Ki+UNOYfQdsn4jnwOmtps+9OyJ4nNx8/EZhwVjSm9cIdUN/rOdDRlOSwinD07JMlu/mfuD9mNxc85wWsDlLTHeZqIt5W2RqiwFPCVsfsee2pkZoxBpTEMkxgIi7vuX8TrI3HIOphJWdgUKrC3xc8WVAOXpHLwIVr8g+GYusYIArveePbVROouWrYz2LHHW8o27+OIfEMmO2iarmJ8Fx2tUJpAjzJBQwkinfN1jvBX4uq2kDwtkLI+oiavWBi3ql3zlJwSnDaNqJUguOmgeQObgV00fUOBo9DWInsPivbafgYTzpSEnGom+rjpcDySjg4xBElAb1Aao+oa9Ip1DvHddWuBmoKoSWr/SBgX7DPTyj+Fftmw2D6mageGbQCcoqFyAAZxayp6oucQ15nHVvmsAGrxULbBXPmLuwQhmrdVI+RGZ4NmvHBWVrttu8BuwB8Sp0eCDP6cWJQugF9blYYrNAMQUAEJlQC9rSy4fciaw5jK+10ikKb2iXopaKqa4gvGRcAkqRH65snymierAYEa3dsdhAAXJcTDC1Nd2tK5fTOhH1kL3SBZPDZVRcUnZMfMec/cVGhkKwkD7KecctjKmErsDM4WAEDf/QJ1p1FqcnG0tqwv5e5+lnrjCH2jGn3gAZ1bciv5UWrRoU6xqIXDAKL15msUh5BFPG4UDDtgR8WCj2r4KI/MC/ruY7TRC7UltcNQN0vOddLREZ3h4iWmxur8KeV9MsugyOHsxYXFBwQVOQWwEvd2IXT0T5C7EeBzf6tltqS/rPKJf8FCCRvVmg1dMNPjdt5rUyjTX2E32BJaAM3rK5UGKNPhY4JaeeqQT/iAlATS5g0cONeEYyuHOLPgBlM9Iku6PRRhtaDHeQVYPzC8UWHcSKI9ESzIwxLr5KiAqFVCRFCSvxjkz2D3GMruAVL5p+1aAk2tF3g764nFGSG5q47DN2kQ6RxiKYcuEQSErGT/IqRpxDYWQKxz1or2VFmz72htjrCOE19mXUGMha4PUdpqDAFFBxhJwBDb7c/c58+3xeOXazIYHOD4zSeWXv5BRIxppae6Wfu/tMj/UgUcP6wnKGYHeCUZZ29/qyBvG7HP38AHfU4HIVZ7njzCGFJqMc/tqrwVEPK3en0j23f0H6TBdH84Sp08yTToxgQUCpQZi1HUz45ktqCAbNJboq/70OnC5xoMvLQxvN8KTid/3shwFr3AH7EUsyB7bDsdnfQ+PBorbBQYZAgemNe0TPuOMbqDhvPaRHo6Gi3ov86QJItHs0AB2TphSG084+6jkaZjgcFAxJVrIxUCVJt/iopIuIwmzziSb1hV7sGe8v6ScNMVSSjsKvK/DC6e3dBghotlk8AkGlYMIo1RhEGuvb4rHZ6NDoqeBOPgxGgXKndWz5khP5gweDGdUWNTdXEeSTix25zXB4ii5z0QGYtCKipkue4yO6BZE5HVqdOaIpzgyKhEa3QnQLuqIVTQQUrgJst+iUWzfJdMAwWol/SfyZxjq03XGFIM76MkqpssnI3XOY9N/16yd4Nw5Wjp3B8YV7FEEioZ9IIZwMAxsHJ+EW47wJh/qHmCZyTqcDOqjsse3ujmi367pYgqQBw/Ur17ebSkcmORtnbbsfbAFej3xp9HYzYavYuiN4HigsqHvcrqjCiB+VNwqTrsSFrSa8cm7FDQ51U1Z0gJxx1z1hOdItodGzCSissZVVxZXVbVXqZEwuzyEkF2jM4O5UtkoD1XJRAdd1XSVBlYLJfFYRfJaVTskZh3Rr2KZndozNJc6rR6+mT9AgpHqxfGQu65GjlOWVHTIeNW/RF1S7pelgC7g3R29bDAze0racPCi86HdnnJPklB3sFnn+zkTO/6TjDjoJOjF2uUcLujALb9BxSpymHYJ9/xb5Ykqov2M3nE5N53uJWNuJ+zgArUmXXSUx4tL4Kw5vP9LyCyhEcaTauqqY0hMeTagegB3IiON2TkBl5hK/yBD7GWUE9E2ZnGyPHnQJoOsP5pwIBJcxR9MkweN8p873fFXXE97BGvZeW5HtuTmpo8nuuBKiXQ1H6yPOcagKvC+T3fDUQhUFt7Qv73S8F+0gRak6nx6kiuvuvj42oUnlKyX0FAA1CDXSQWIrktresIBHWbd+4zg52G0UfJ+HL6QrqS96ywJamF90z/tLj/2O8U4sCYKfyWvuucz202Lz3dOnbd6Ej9O17UV10UXte+7J0hEPD9lDyBs4P8S5vfN9YNG/1z63kYA4gPAhjcEOZkqeG5ygLnDsusvjesB89xNwele4ASOMbaODC51YE5h16Ta9a7fv94DmYuS8jzAFkuu7qfV8xBe+cixxkpgBMB0GTsnjTcAG7Yw7/ASLytAo4axFcNwcoXYTUpxHozXl5b89Xg+4irsF1H6a629fik/wquw+61bkHuMc1q7LqSIeLVxbuu05LAvguwreOutuhcYgAyr1MBGhtUklGt18meotqz6M0E+NjsIBkvL99pW+6cVd2+tMsjTDvTnRTSq6SZCcET8dJeql6YhR2D52icPbVKRK91051b+txH6TFfdTED7yc7E15nDfjcQVDl5Ddzdn3nJcA9ixP5xx+oNpuJQCC+CbTQKv0OzcUeIIn7C7ZCshgZ4S/S3XDhokFXXHwTWmerpiwqyCYM6fZ1qmpL7DZafINCeiYkxHz0THOx2rDS7uRWA1tljDpTXmwQ6AThaHACimqDjpEOl0YIp3J5epqrQZJ/WXKP+hBurxtLpnk7l7CYTd9CTrZTGvXcLinu25fsVzrADrxnqXNWx0t/Zntbi2YrMbIFUoakLs5zrBpFKlr791D27vb8Pb29rO+mPrG1pDVmXd1FV6BPv2nt6fuHXJ10D1JbrKsMVCtbL++AW8H+jYPPr3rPF2vg75anYh7cvYdOfuOnP2YHMzVo85SR24YwMA/KoWPMpkz9ghbm9tHZtT0AefFuz6jk/ZHWN2bXcOQsFuCYcWMbnidO2AKQPe42w1jjNl0tuA3CGaz4YHkhePIxFFkiEU7u5Oxh4wekNL2hNW8qaPMKCZ0KLpT65XqPfhGC9bvG9RdQkVCHT3n8dEzyOgwlP9eY1XP5c7OO54A3NPtu/CKTjpuFyLA9qBDAxyJZHf3HlXTPTaPSDCb+yi3OWWThX3ObT22CKhE8u7qahCDBAU6xWwKEIQAg1ZM3HxPmVtHeFzE91yFLR6AMbGrHrdptV6cUSbm+5NV4snzE77o2uu0f6jxsheVKZRpWJPYZs1UPSIuGn0qMiLiAiKqUYlisrTj0MPeDv+rrQ8TE16kradeY1l/wxkIdJ+jQF1h+wgFaupGFLTAz4QHPQQDGhJgaOiht4kqDEjHOIXJ4fSGKK+l6pffF+x6bjvvdlkOaxbABnSY6+BhWT365kZ4uGuSAF9zbLDF99784+JNcfEm/fnNHxdvvlu8+emfXuAItFWORbd64dBYbBapk5y3cA7+DqEGgnjgRCDW4jdXoT6QKke4hjiVADyaOo8ulZpR9TquPdeiExXR86z3Fi6sY4FloOIBNkBfPcglZvY54x9gh4+qh6VN9GUdynjPnyL7nYHfardS5w6+M9gXB7oE/liI+GDHDgsTlxb2QGje/iYY8moM22HWbWdwt+C1w68hr8O/AwE31yMCWvzaEdC2niNCQ9iuBaqtx/7u1mFHHZaH8GuPvDNiBJYOOTydonbhqOVyWx1u2iI6QwMkabkMrDzJAZjRchgAeZIDQKDlQKh42iJEf45NCiieZDHIz3K1OLEbWZ87TBbzWTYHJZ6a0BbyWU6LER1GRHqRw2fQnmVrweEJrg7asayd5hPsPQBkBfQ6TnrYYh4nxixOOsnrABnL7MKfk9wayFhOA3tOcm0dH2/rXhR05lLjE9ronHkxG+HLnLT9dTmp6QQnJnLY1WK6CuDMKL44TzEafEr1THLI5HFTCbn0vTkClQWgVS0oaDfWlWdTtrfWRV/bNEJ4d2joKu/S3UIgkTc+7qmRzJ46N5GRV98UwYKnT7c5YFD6KiaIMZ+Dhb8T9zv89OAHfBKADWQishq/HVu2n8T9Gb9S+33VSPw4Tn0R5377hp+66eNFjXfuoljL9L2LC1qh4AlyrbrgXEK/XHq/9tqSS6p3vi3P66X3l5IuyxeV4Gzkwzute1Kj8lBX5bgeIlRf6mF9mvmwvLhg9hO9MIkhlzlf6QWTWgl4XCDwAM1xohwoIRQgVPEGnlH6pahqVYx+3HKB97hUval3VQ9dhDf0Qpol1CT9oAPNeleAkCIkZ8+JOVRumDuIaEnt/YpWLRCa2kKOt9KS1+xRVA1nR4rEtzbw3q6fmd9tpfjEdvoBce/IM+hrqVnMM5DPyROmA39TYwv2TE/bAN2BZ9flJt/JrZpTZ4npRXAFKwCAt3mFTZ/DRRGuhyjSH4vIgwwBbTW+WiXB7D/lCvyIHzoAAA==",
+    "trainer.py": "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",
+    "compile_dataset.py": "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",
+    "model_soup.py": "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",
+    "epoch_arena_tournament.py": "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",
 }
 for fname, payload_b64 in EMBEDDED_FILES.items():
     raw = gzip.decompress(base64.b64decode(payload_b64.encode("ascii")))
     target = WORK_CODE / fname
     target.write_bytes(raw)
-    print(f"[bootstrap] wrote {target} ({len(raw)} bytes, sha256={hashlib.sha256(raw).hexdigest()[:12]})")
+    print(f"[bootstrap] wrote {target} ({len(raw)} B, sha256={hashlib.sha256(raw).hexdigest()[:12]})")
 
-# --- 3. Hardware report (T4 GPU vs CPU fallback) ---
-has_cuda = torch.cuda.is_available()
-print(f"[hw] torch={torch.__version__} cuda={has_cuda}")
-if has_cuda:
-    print(f"[hw] gpu={torch.cuda.get_device_name(0)}")
-    print(subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.free", "--format=csv"], capture_output=True, text=True).stdout.strip())
-else:
-    print("[hw] CPU fallback active (AMP disabled automatically)")
+# Materialize shared-cache launcher so trainer.py reads pre-parsed .npy arrays
+# instead of each worker re-parsing dagger.krdemo and enriched.jsonl.gz on CPU.
+_CACHED_TRAINER_PY = """import json, os, sys
+from pathlib import Path
+import numpy as np
+import trainer
 
-# --- 4. Resolve dataset from Drive: prefer real human shards, fall back explicitly to scripted proxy ---
-# Priority 1: human_train.npz or human_shards/*.jsonl.gz (real server_auth human capture)
-# Priority 2: train.npz or shards/*.jsonl.gz (generic; inspects metadata_json for provenance)
-# Priority 3: scripted_proxy_v1.npz (explicit proxy fallback, never labeled human)
-human_npz = DATASETS_DIR / "human_train.npz"
-human_shards = sorted(glob.glob(str(DATASETS_DIR / "human_shards" / "*.jsonl.gz")) + glob.glob(str(DATASETS_DIR / "human_shards" / "*.jsonl")))
-generic_npz = DATASETS_DIR / DATASET_FILENAME
-generic_shards = sorted(glob.glob(str(SHARDS_DIR / "*.jsonl.gz")) + glob.glob(str(SHARDS_DIR / "*.jsonl")))
-proxy_npz = DATASETS_DIR / "scripted_proxy_v1.npz"
-if not proxy_npz.exists():
-    proxy_npz = ROOT_DATASETS_DIR / "scripted_proxy_v1.npz"
+_CACHE_MAP_JSON = os.environ.get("KRUNKBOTS_PARSED_CACHE_MAP", "")
+_CACHE_MAP = json.loads(_CACHE_MAP_JSON) if _CACHE_MAP_JSON else {}
+_CS2_MIX_DIR = os.environ.get("KRUNKBOTS_CS2_MIX_DIR", "")
+_CS2_MIX_WEIGHT = float(os.environ.get("KRUNKBOTS_CS2_WEIGHT", "0.5"))
+_PRIMARY_DS_RESOLVED = os.environ.get("KRUNKBOTS_PRIMARY_DS_RESOLVED", "")
+_ORIG_LOAD = trainer.load_dataset_weighted
 
-if human_npz.exists():
-    dataset_path = human_npz
-    dataset_tier = "human_npz"
-    provenance_tag = "[PROV] server_auth_human_no_holdout_ref"
-elif human_shards:
-    print(f"[data] compiling {len(human_shards)} real human shards -> {human_npz}")
-    subprocess.run([sys.executable, str(WORK_CODE / "compile_dataset.py"), "--human-only", "--input", *human_shards, "--output", str(human_npz)], check=True)
-    dataset_path = human_npz
-    dataset_tier = "human_shards_compiled"
-    provenance_tag = "[PROV] server_auth_human_no_holdout_ref"
-elif generic_npz.exists():
-    dataset_path = generic_npz
-    dataset_tier = "generic_npz"
-    provenance_tag = ""
-elif generic_shards:
-    print(f"[data] compiling {len(generic_shards)} shards -> {generic_npz}")
-    subprocess.run([sys.executable, str(WORK_CODE / "compile_dataset.py"), "--input", *generic_shards, "--output", str(generic_npz)], check=True)
-    dataset_path = generic_npz
-    dataset_tier = "generic_shards_compiled"
-    provenance_tag = ""
-elif proxy_npz.exists():
-    dataset_path = proxy_npz
-    dataset_tier = "scripted_proxy_fallback"
-    provenance_tag = "[PROV] scripted_proxy_v1_fallback"
-else:
-    raise FileNotFoundError(
-        f"No dataset found under {DATASETS_DIR}. Expected one of: "
-        f"human_train.npz, human_shards/*.jsonl.gz, {DATASET_FILENAME}, shards/*.jsonl.gz, or scripted_proxy_v1.npz."
+def _cached_load_dataset_weighted(
+    path,
+    tier_map=None,
+    tier_weights=None,
+    combat_los_weight=1.0,
+    default_weight=1.0,
+    source_weights=None,
+):
+    key = str(Path(path).resolve())
+    cdir_str = _CACHE_MAP.get(key) or _CACHE_MAP.get(str(path))
+    if cdir_str:
+        cdir = Path(cdir_str)
+        meta_p = cdir / "meta.json"
+        if meta_p.is_file():
+            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            obs = np.load(cdir / "obs.npy")
+            act = np.load(cdir / "act.npy")
+            mode_arr = np.load(cdir / "mode_ids.npy")
+            is_syn = bool(meta.get("is_synthetic", False))
+            is_hum = bool(meta.get("is_real_human", False))
+            tc_p = cdir / "tier_codes.npy"
+            if tc_p.is_file() and (tier_map or tier_weights):
+                tier_names = meta.get("tier_names") or [""]
+                tw = tier_weights or {}
+                lut = np.array(
+                    [float(tw.get(t, default_weight)) if t else float(default_weight) for t in tier_names],
+                    dtype=np.float32,
+                )
+                tier_codes = np.load(tc_p)
+                weights = lut[tier_codes]
+            else:
+                weights = np.full(len(obs), float(default_weight), dtype=np.float32)
+            if combat_los_weight > 1.0:
+                los_mask = obs[:, 25] > 0.5
+                weights = np.where(los_mask, weights * np.float32(combat_los_weight), weights).astype(np.float32)
+            # Mix pre-sliced CS2 combat/aim prior rows (down-weighted 0.05..0.15, never movement-only)
+            if _CS2_MIX_DIR and key == _PRIMARY_DS_RESOLVED:
+                cs2_d = Path(_CS2_MIX_DIR)
+                if (cs2_d / "obs.npy").is_file():
+                    c_obs = np.load(cs2_d / "obs.npy")
+                    c_act = np.load(cs2_d / "act.npy")
+                    c_mode = np.load(cs2_d / "mode_ids.npy")
+                    sw_mult = float((source_weights or {}).get("cs2_demo", _CS2_MIX_WEIGHT))
+                    sw_mult = max(0.05, min(0.15, sw_mult))
+                    c_w = np.full(len(c_obs), sw_mult, dtype=np.float32)
+                    if combat_los_weight > 1.0:
+                        c_los = c_obs[:, 25] > 0.5
+                        c_w = np.where(c_los, c_w * np.float32(combat_los_weight), c_w).astype(np.float32)
+                    obs = np.concatenate([obs, c_obs], axis=0)
+                    act = np.concatenate([act, c_act], axis=0)
+                    mode_arr = np.concatenate([mode_arr, c_mode], axis=0)
+                    weights = np.concatenate([weights, c_w], axis=0)
+            return obs, act, mode_arr, weights, is_syn, is_hum
+    return _ORIG_LOAD(
+        path,
+        tier_map=tier_map,
+        tier_weights=tier_weights,
+        combat_los_weight=combat_los_weight,
+        default_weight=default_weight,
+        source_weights=source_weights,
     )
 
-# --- 5. Print explicit Drive path, selected tier, row/airborne/chained-hop counts, and provenance ---
-ref_path = DATASETS_DIR / REFERENCE_FILENAME
-print(f"[drive] folder_id={DRIVE_FOLDER_ID}")
-print(f"[drive] root={DRIVE_ROOT}")
-print(f"[drive] selected_tier={dataset_tier} dataset_file={dataset_path} ({dataset_path.stat().st_size} bytes)")
-if dataset_path.suffix == ".npz":
-    z = np.load(dataset_path, allow_pickle=False)
-    n_rows = int(len(z["tick"]))
-    n_eps = int(len(z["episode_starts"]))
-    airborne_ticks = int(np.sum(~z["on_ground"]))
-    jump_occ = z["jump_occurred"]
-    dwell = z["ground_dwell_ms"]
-    chained_hops = int(np.sum(jump_occ & np.isfinite(dwell) & (dwell <= 250.0)))
-    meta = json.loads(str(z["metadata_json"].item())) if "metadata_json" in z else {}
-    if not provenance_tag:
-        if meta.get("human_only_filter") and not meta.get("synthetic", False):
-            provenance_tag = "[PROV] server_auth_human_no_holdout_ref"
-        elif meta.get("synthetic", False):
-            provenance_tag = "[PROV] synthetic_smoke_no_human_ref"
-        else:
-            provenance_tag = "[PROV] scripted_proxy_v1_fallback"
-    print(f"[data] rows={n_rows} episodes={n_eps} airborne_ticks={airborne_ticks} total_jumps={int(np.sum(jump_occ))} chained_hops={chained_hops} synthetic={meta.get('synthetic', False)}")
-    print(f"[data] provenance={provenance_tag}")
-else:
-    print(f"[data] raw JSONL dataset: {dataset_path} provenance={provenance_tag}")
+trainer.load_dataset_weighted = _cached_load_dataset_weighted
 
-if ref_path.exists():
-    print(f"[ref] reference_file={ref_path} ({ref_path.stat().st_size} bytes)")
-else:
-    print(f"[ref] {ref_path} not present -> [PROV] provisional_v0 (authenticity_dist stays blank until real human holdout is supplied)")
-
-# --- 6. Run trainer with AMP (BC only; PPO is strict fp32), imperfection-band shaping, and --resume auto ---
-train_cmd = [
-    sys.executable, str(WORK_CODE / "trainer.py"),
-    "--arch", POLICY_ARCH,
-    "--mode-id", str(MODE_ID),
-    "--dataset", str(dataset_path),
-    "--output-dir", str(OUTPUT_DIR),
-    "--batch-size", str(BATCH_SIZE),
-    "--bc-epochs", str(BC_EPOCHS),
-    "--refine-mode", REFINE_MODE,
-    "--refine-epochs", str(REFINE_EPOCHS),
-    "--target-imperfection-low", "0.03",
-    "--target-imperfection-high", "0.10",
-    "--imperfection-penalty", "0.40",
-    "--time-budget-sec", str(TIME_BUDGET_SEC),
-    "--resume", "auto",
-    "--amp",
-]
-if POLICY_ARCH == "krbot2" and WARM_START_KRBOT1:
-    train_cmd.extend(["--warm-start-krbot1", WARM_START_KRBOT1])
-if ref_path.exists():
-    train_cmd.extend(["--reference", str(ref_path)])
-print("[run]", " ".join(train_cmd))
-proc = subprocess.run(train_cmd, check=False)
-if proc.returncode != 0:
-    raise RuntimeError(f"trainer.py exited with status {proc.returncode}")
-
-# --- 7. Verify exported JSON + KRBOT1 binary and run f32 parity self-check (<= 5.6e-8) ---
-weights_json = OUTPUT_DIR / "policy_weights.json"
-weights_krbot = OUTPUT_DIR / "policy_weights.krbot"
-metrics_csv = OUTPUT_DIR / "metrics.csv"
-assert weights_json.exists(), f"Missing {weights_json}"
-assert weights_krbot.exists(), f"Missing {weights_krbot}"
-
-wdata = json.loads(weights_json.read_text(encoding="utf-8"))
-krbot_raw = weights_krbot.read_bytes()
-if POLICY_ARCH == "krbot2":
-    assert wdata["schema"] == "krunkbots-mlp-v2"
-    assert wdata["obs_dim"] == 72 and wdata["act_dim"] == 14
-    param_count = sum(len(r) for r in wdata["mode_embed"]) + sum(len(l["bias"]) + sum(len(r) for r in l["weight"]) for l in wdata["layers"])
-    assert param_count == 18814, f"Expected 18814 params, got {param_count}"
-    assert krbot_raw[:8] == b"KRBOT2\x00\x00" and len(krbot_raw) == 75292
-
-    rng = np.random.default_rng(20261224)
-    core_batch = rng.uniform(-1.0, 1.0, size=(16, 48)).astype(np.float32)
-    mctx_batch = rng.uniform(-1.0, 1.0, size=(16, 16)).astype(np.float32)
-    mids = np.arange(16, dtype=np.int64) % 38
-
-    def eval_scalar_f32_v2(emb_mat, layers_list):
-        outs = np.zeros((len(core_batch), 14), dtype=np.float32)
-        for idx in range(len(core_batch)):
-            cur = np.concatenate([core_batch[idx], mctx_batch[idx], emb_mat[mids[idx]]]).astype(np.float32)
-            for w_mat, b_vec, act_name in layers_list:
-                nxt = np.zeros(len(b_vec), dtype=np.float32)
-                for o in range(len(b_vec)):
-                    acc = np.float32(b_vec[o])
-                    row = w_mat[o]
-                    for i in range(len(cur)):
-                        acc = np.float32(acc + np.float32(row[i] * cur[i]))
-                    if act_name == "relu" and acc < np.float32(0.0):
-                        acc = np.float32(0.0)
-                    nxt[o] = acc
-                cur = nxt
-            outs[idx] = cur
-        return outs
-
-    j_emb = np.array(wdata["mode_embed"], dtype=np.float32)
-    j_layers = [(np.array(l["weight"], dtype=np.float32), np.array(l["bias"], dtype=np.float32), l["activation"]) for l in wdata["layers"]]
-    floats = np.frombuffer(krbot_raw[36:], dtype="<f4")
-    off = 0
-    b_emb = floats[off : off + 38 * 8].reshape(38, 8)
-    off += 38 * 8
-    b_layers = []
-    for (in_d, out_d, act_name) in [(72, 128, "relu"), (128, 64, "relu"), (64, 14, "identity")]:
-        w_bin = floats[off : off + out_d * in_d].reshape(out_d, in_d)
-        off += out_d * in_d
-        b_bin = floats[off : off + out_d]
-        off += out_d
-        b_layers.append((w_bin, b_bin, act_name))
-    json_vs_bin_max_err = float(np.max(np.abs(eval_scalar_f32_v2(j_emb, j_layers) - eval_scalar_f32_v2(b_emb, b_layers))))
-    assert json_vs_bin_max_err <= 5.6e-8, f"JSON vs KRBOT2 binary mismatch: {json_vs_bin_max_err}"
-    print(f"[verify] KRBOT2 OK: json={weights_json.stat().st_size} B | krbot={len(krbot_raw)} B | params={param_count} | json_vs_bin_max_err={json_vs_bin_max_err:.3e} | tier={wdata.get('dataset_tier')} | fixture_only={wdata['fixture_only_not_trained']}")
-else:
-    assert wdata["schema"] == "krunkbots-mlp-v1"
-    assert wdata["obs_dim"] == 48 and wdata["act_dim"] == 14
-    param_count = sum(len(l["bias"]) + sum(len(r) for r in l["weight"]) for l in wdata["layers"])
-    assert param_count == 15438, f"Expected 15438 params, got {param_count}"
-    assert krbot_raw[:8] == b"KRBOT1\x00\x00" and len(krbot_raw) == 61776
-
-    rng = np.random.default_rng(20261224)
-    obs_batch = rng.uniform(-1.0, 1.0, size=(32, 48)).astype(np.float32)
-
-    def eval_scalar_f32(layers_list, obs_mat):
-        outs = np.zeros((len(obs_mat), 14), dtype=np.float32)
-        for idx in range(len(obs_mat)):
-            cur = obs_mat[idx].astype(np.float32)
-            for w_mat, b_vec, act_name in layers_list:
-                nxt = np.zeros(len(b_vec), dtype=np.float32)
-                for o in range(len(b_vec)):
-                    acc = np.float32(b_vec[o])
-                    row = w_mat[o]
-                    for i in range(len(cur)):
-                        acc = np.float32(acc + np.float32(row[i] * cur[i]))
-                    if act_name == "relu" and acc < np.float32(0.0):
-                        acc = np.float32(0.0)
-                    nxt[o] = acc
-                cur = nxt
-            outs[idx] = cur
-        return outs
-
-    json_layers = [(np.array(l["weight"], dtype=np.float32), np.array(l["bias"], dtype=np.float32), l["activation"]) for l in wdata["layers"]]
-    floats = np.frombuffer(krbot_raw[24:], dtype="<f4")
-    off = 0
-    bin_layers = []
-    for (in_d, out_d, act_name) in [(48, 128, "relu"), (128, 64, "relu"), (64, 14, "identity")]:
-        w_bin = floats[off : off + out_d * in_d].reshape(out_d, in_d)
-        off += out_d * in_d
-        b_bin = floats[off : off + out_d]
-        off += out_d
-        bin_layers.append((w_bin, b_bin, act_name))
-
-    out_json = eval_scalar_f32(json_layers, obs_batch)
-    out_bin = eval_scalar_f32(bin_layers, obs_batch)
-    json_vs_bin_max_err = float(np.max(np.abs(out_json - out_bin)))
-
+if __name__ == "__main__":
+    sys.exit(trainer.main())
+"""
+(WORK_CODE / "cached_trainer.py").write_text(_CACHED_TRAINER_PY, encoding="utf-8")
+if str(WORK_CODE) not in sys.path:
     sys.path.insert(0, str(WORK_CODE))
-    from trainer import KrBotPolicyNet
-    net = KrBotPolicyNet()
-    with torch.no_grad():
-        for lin, (wm, bv, _) in zip((net.fc1, net.fc2, net.fc3), json_layers):
-            lin.weight.copy_(torch.from_numpy(wm))
-            lin.bias.copy_(torch.from_numpy(bv))
-        out_torch = net.actor_forward(torch.from_numpy(obs_batch)).numpy()
+import trainer as _trainer_mod
 
-    torch_mean_err = float(np.mean(np.abs(out_torch - out_json)))
-    torch_max_err = float(np.max(np.abs(out_torch - out_json)))
-    assert json_vs_bin_max_err <= 5.6e-8, f"JSON vs KRBOT1 binary mismatch: {json_vs_bin_max_err}"
-    print(f"[verify] policy_weights.json={weights_json.stat().st_size} B | policy_weights.krbot={len(krbot_raw)} B")
-    print(f"[verify] schema={wdata['schema']} params={param_count} tier={wdata.get('dataset_tier')} fixture_only_not_trained={wdata['fixture_only_not_trained']}")
-    print(f"[verify] parity json_vs_krbot_max_err={json_vs_bin_max_err:.3e} torch_mean_err={torch_mean_err:.3e} torch_max_err={torch_max_err:.3e}")
-print("--- metrics.csv tail ---")
-lines = metrics_csv.read_text(encoding="utf-8").splitlines()
-for line in (lines[:1] + lines[1:][-10:]):
-    print(line)
+# --- 3. Hardware detection & GPU batch-size auto-tuning (A100 / L4 / T4 / CPU) ---
+def query_gpu_stats() -> dict:
+    info = {"gpu_name": "cpu", "vram_total_gb": 0.0, "vram_used_mb": 0.0, "gpu_util_pct": 0.0}
+    if not torch.cuda.is_available():
+        return info
+    props = torch.cuda.get_device_properties(0)
+    info["gpu_name"] = props.name
+    info["vram_total_gb"] = round(props.total_memory / (1024 ** 3), 2)
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            parts = [p.strip() for p in out.stdout.strip().splitlines()[0].split(",")]
+            if len(parts) >= 4:
+                info["gpu_name"] = parts[0]
+                info["vram_used_mb"] = float(parts[1])
+                info["gpu_util_pct"] = float(parts[3])
+    except Exception:
+        pass
+    return info
+
+has_cuda = torch.cuda.is_available()
+DEVICE = "cuda" if has_cuda else "cpu"
+hw0 = query_gpu_stats()
+if "KRUNKBOTS_BATCH_SIZE" in os.environ:
+    BATCH_SIZE = int(os.environ["KRUNKBOTS_BATCH_SIZE"])
+elif has_cuda and hw0["vram_total_gb"] >= 35.0:
+    BATCH_SIZE = 8192  # A100 / H100
+elif has_cuda and hw0["vram_total_gb"] >= 18.0:
+    BATCH_SIZE = 8192  # L4 / A10 / V100
+elif has_cuda:
+    BATCH_SIZE = 8192  # T4 (14.56GB VRAM) with OOM backoff to 4096/2048/1024
+else:
+    BATCH_SIZE = 256   # CPU fallback
+
+BATCH_BACKOFF_SCHEDULE = [b for b in (BATCH_SIZE, 4096, 2048, 1024) if b <= BATCH_SIZE] if has_cuda else [BATCH_SIZE]
+BATCH_BACKOFF_SCHEDULE = list(dict.fromkeys(BATCH_BACKOFF_SCHEDULE))
+
+PER_WORKER_VRAM_GB = round(MAX_VRAM_GB / len(ACTIVE_SLOTS), 2) if (MAX_VRAM_GB > 0 and len(ACTIVE_SLOTS) > 1) else MAX_VRAM_GB
+
+print(
+    f"[hw] torch={torch.__version__} cuda={has_cuda} device={DEVICE} "
+    f"gpu={hw0['gpu_name']} vram={hw0['vram_total_gb']}GB batch_size={BATCH_SIZE} "
+    f"backoff={BATCH_BACKOFF_SCHEDULE} parallel_workers={len(ACTIVE_SLOTS)} per_worker_vram_gb={PER_WORKER_VRAM_GB}"
+)
+
+# --- 4. Helper functions for HTTP data pull, shared dataset cache, parallel checkpoint POST ---
+_HTTP_CACHE: dict[str, dict[str, str]] = {}
+_WORKER_POST_FAILURES: dict[int, int] = {wid: 0 for wid in range(len(RECIPES))}
+_POST_FAIL_LOCK = threading.Lock()
+_THREAD_LOCAL_HTTP = threading.local()
+PARSED_CACHE_ROOT = LOCAL_DATA / "parsed_cache"
+PARSED_CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+
+def _get_http_session():
+    if _requests is None:
+        return None
+    sess = getattr(_THREAD_LOCAL_HTTP, "session", None)
+    if sess is None:
+        sess = _requests.Session()
+        adapter = _requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        _THREAD_LOCAL_HTTP.session = sess
+    return sess
+
+def prepare_dataset_cache(
+    primary_ds: Path | None,
+    aux_ds: Path | None,
+    profiles_local: Path | None,
+    primary_sha: str,
+    aux_sha: str,
+    prof_sha: str,
+) -> dict[str, str]:
+    cache_map: dict[str, str] = {}
+    tier_map = _trainer_mod.load_skill_tier_map(profiles_local) if profiles_local is not None else {}
+
+    def _ensure_one(ds_path: Path | None, ds_sha: str) -> None:
+        if ds_path is None or not ds_path.is_file():
+            return
+        is_jsonl = ds_path.suffix in (".jsonl", ".gz")
+        tag = f"{ds_path.name}_{ds_sha}_{prof_sha if is_jsonl else 'notier'}"
+        cdir = PARSED_CACHE_ROOT / tag
+        meta_p = cdir / "meta.json"
+        if not meta_p.is_file():
+            t_parse = time.monotonic()
+            tmp_dir = PARSED_CACHE_ROOT / f"{tag}.tmp.{uuid.uuid4().hex[:8]}"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                if is_jsonl and tier_map:
+                    tier_names = [""] + sorted(set(tier_map.values()))
+                    sentinel_w = {t: float(i) for i, t in enumerate(tier_names) if t}
+                    obs, act, mode_arr, w_sent, is_syn, is_hum = _trainer_mod._load_jsonl_weighted(
+                        ds_path,
+                        tier_map=tier_map,
+                        tier_weights=sentinel_w,
+                        default_weight=0.0,
+                    )
+                    tier_codes = np.rint(w_sent).astype(np.uint8)
+                    np.save(tmp_dir / "tier_codes.npy", tier_codes)
+                else:
+                    tier_names = [""]
+                    obs, act, mode_arr, is_syn, is_hum = _trainer_mod.load_dataset_with_modes(ds_path)
+                np.save(tmp_dir / "obs.npy", obs)
+                np.save(tmp_dir / "act.npy", act)
+                np.save(tmp_dir / "mode_ids.npy", mode_arr)
+                (tmp_dir / "meta.json").write_text(
+                    json.dumps({
+                        "source": ds_path.name,
+                        "sha16": ds_sha,
+                        "rows": int(len(obs)),
+                        "is_synthetic": bool(is_syn),
+                        "is_real_human": bool(is_hum),
+                        "tier_names": tier_names,
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+                if cdir.exists():
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                else:
+                    os.replace(tmp_dir, cdir)
+                print(
+                    f"[cache] parsed {ds_path.name} once (rows={len(obs)} elapsed={time.monotonic()-t_parse:.2f}s) -> {cdir.name}",
+                    flush=True,
+                )
+            except Exception as exc:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                print(f"[cache] WARN failed to cache {ds_path.name}: {exc}", flush=True)
+                return
+        cache_map[str(ds_path.resolve())] = str(cdir)
+        cache_map[str(ds_path)] = str(cdir)
+
+    _ensure_one(primary_ds, primary_sha)
+    _ensure_one(aux_ds, aux_sha)
+    return cache_map
+
+def prepare_cs2_splits(
+    cs2_paths: list[Path],
+    cs2_sha: str,
+    krunk_rows: int,
+    ratio: float,
+) -> dict:
+    info = {"train_dir": "", "val_obs": None, "val_act": None, "train_rows": 0, "val_rows": 0, "total_rows": 0}
+    valid_paths = [p for p in cs2_paths if p is not None and p.is_file()]
+    if not valid_paths or ratio <= 0.0:
+        return info
+    tag = f"cs2_split_{cs2_sha}_r{int(round(ratio * 1000))}_k{krunk_rows}"
+    cdir = PARSED_CACHE_ROOT / tag
+    val_dir = PARSED_CACHE_ROOT / f"cs2_val_{cs2_sha}"
+    if not (cdir / "obs.npy").is_file() or not (val_dir / "obs.npy").is_file():
+        t0 = time.monotonic()
+        obs_parts, act_parts, mode_parts = [], [], []
+        for p in valid_paths:
+            o_p, a_p, m_p, _, _ = _trainer_mod.load_dataset_with_modes(p)
+            obs_parts.append(o_p)
+            act_parts.append(a_p)
+            mode_parts.append(m_p)
+        obs = np.concatenate(obs_parts, axis=0)
+        act = np.concatenate(act_parts, axis=0)
+        mode_arr = np.concatenate(mode_parts, axis=0)
+        # Keep only CS2 combat/aim-active rows (enemy LOS or firing or active aim delta) so CS2
+        # never pollutes Krunk slide-hop movement slots; enforce neutral sentinels on unmappable slots.
+        obs[:, 9] = 0.0
+        obs[:, 10] = 0.0
+        obs[:, 29:37] = 1.0
+        obs[:, 40] = 1.0
+        n_total = len(obs)
+        if n_total < 100:
+            return info
+        # Deterministic 90/10 train/val split (tail 10% held out for CS2-only validation)
+        n_val = max(100, int(n_total * 0.10))
+        n_train_avail = n_total - n_val
+        val_obs = np.ascontiguousarray(obs[n_train_avail:], dtype=np.float32)
+        val_act = np.ascontiguousarray(act[n_train_avail:], dtype=np.float32)
+        val_dir.mkdir(parents=True, exist_ok=True)
+        np.save(val_dir / "obs.npy", val_obs)
+        np.save(val_dir / "act.npy", val_act)
+
+        target_cs2 = int(round(krunk_rows * ratio / max(1.0 - ratio, 1e-6))) if krunk_rows > 0 else n_train_avail
+        n_take = min(max(1, target_cs2), n_train_avail)
+        if n_take < n_train_avail:
+            rng = np.random.default_rng(20261225)
+            sel = np.sort(rng.choice(n_train_avail, size=n_take, replace=False))
+            tr_obs = np.ascontiguousarray(obs[sel], dtype=np.float32)
+            tr_act = np.ascontiguousarray(act[sel], dtype=np.float32)
+            tr_mode = np.ascontiguousarray(mode_arr[sel], dtype=np.int64)
+        else:
+            tr_obs = np.ascontiguousarray(obs[:n_train_avail], dtype=np.float32)
+            tr_act = np.ascontiguousarray(act[:n_train_avail], dtype=np.float32)
+            tr_mode = np.ascontiguousarray(mode_arr[:n_train_avail], dtype=np.int64)
+        cdir.mkdir(parents=True, exist_ok=True)
+        np.save(cdir / "obs.npy", tr_obs)
+        np.save(cdir / "act.npy", tr_act)
+        np.save(cdir / "mode_ids.npy", tr_mode)
+        (cdir / "meta.json").write_text(
+            json.dumps({"train_rows": int(len(tr_obs)), "val_rows": int(len(val_obs)), "total_rows": int(n_total)}) + "\n",
+            encoding="utf-8",
+        )
+        print(
+            f"[cs2] cached split from {[p.name for p in valid_paths]} (total={n_total} train={len(tr_obs)} val={len(val_obs)} "
+            f"elapsed={time.monotonic()-t0:.2f}s)",
+            flush=True,
+        )
+    meta = json.loads((cdir / "meta.json").read_text(encoding="utf-8"))
+    info["train_dir"] = str(cdir)
+    info["val_obs"] = np.load(val_dir / "obs.npy")
+    info["val_act"] = np.load(val_dir / "act.npy")
+    info["train_rows"] = int(meta["train_rows"])
+    info["val_rows"] = int(meta["val_rows"])
+    info["total_rows"] = int(meta["total_rows"])
+    return info
+
+def eval_krbot_cs2_val_loss(krbot_path: Path, val_obs: np.ndarray | None, val_act: np.ndarray | None) -> float | None:
+    if val_obs is None or val_act is None or not krbot_path.is_file():
+        return None
+    try:
+        dev = torch.device(DEVICE)
+        model = _trainer_mod.KrBotPolicyNet().to(dev)
+        model.warm_start_from_krbot1_file(krbot_path)
+        model.eval()
+        with torch.no_grad():
+            t_obs = torch.from_numpy(val_obs).to(dev)
+            t_act = torch.from_numpy(val_act).to(dev)
+            raw = model(t_obs)
+            loss = _trainer_mod.bc_loss_fn(model, raw, t_act)
+            val = float(loss.item())
+        del model, t_obs, t_act, raw, loss
+        if has_cuda:
+            torch.cuda.empty_cache()
+        return val
+    except Exception as exc:
+        print(f"[cs2] WARN val eval failed for {krbot_path.name}: {exc}", flush=True)
+        return None
+
+def _base_headers(worker_id: int | None = None) -> dict[str, str]:
+    ua = f"krunkbots-colab-worker/{worker_id}" if worker_id is not None else "krunkbots-colab-session"
+    hdrs = {"User-Agent": ua}
+    if AUTH_TOKEN:
+        hdrs["Authorization"] = f"Bearer {AUTH_TOKEN}"
+    return hdrs
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def fetch_if_updated(name: str, dst: Path, optional: bool = False) -> tuple[Path | None, bool]:
+    url = DATA_URL + name
+    headers = _base_headers()
+    meta = _HTTP_CACHE.get(name, {})
+    if dst.is_file() and dst.stat().st_size > 0:
+        if meta.get("etag"):
+            headers["If-None-Match"] = meta["etag"]
+        if meta.get("last_modified"):
+            headers["If-Modified-Since"] = meta["last_modified"]
+    tmp = dst.with_suffix(dst.suffix + ".tmp")
+    try:
+        if _requests is not None:
+            resp = _requests.get(url, headers=headers, stream=True, timeout=HTTP_TIMEOUT_SEC)
+            if resp.status_code == 304 and dst.is_file():
+                resp.close()
+                return dst, False
+            if resp.status_code in (403, 404):
+                resp.close()
+                if not optional or resp.status_code == 403:
+                    print(f"[data] WARN HTTP {resp.status_code} for {url}", flush=True)
+                return (dst if dst.is_file() else None), False
+            resp.raise_for_status()
+            nbytes = 0
+            with tmp.open("wb") as fh:
+                for chunk in resp.iter_content(chunk_size=131072):
+                    if chunk:
+                        fh.write(chunk)
+                        nbytes += len(chunk)
+            etag = resp.headers.get("ETag", "")
+            last_mod = resp.headers.get("Last-Modified", "")
+            resp.close()
+        else:
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
+                    nbytes = 0
+                    with tmp.open("wb") as fh:
+                        while True:
+                            chunk = resp.read(131072)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            nbytes += len(chunk)
+                    etag = resp.headers.get("ETag", "")
+                    last_mod = resp.headers.get("Last-Modified", "")
+            except urllib.error.HTTPError as he:
+                if he.code == 304 and dst.is_file():
+                    return dst, False
+                if he.code in (403, 404):
+                    if not optional or he.code == 403:
+                        print(f"[data] WARN HTTP {he.code} for {url}", flush=True)
+                    return (dst if dst.is_file() else None), False
+                raise
+        if nbytes <= 0:
+            tmp.unlink(missing_ok=True)
+            return (dst if dst.is_file() else None), False
+        os.replace(tmp, dst)
+        _HTTP_CACHE[name] = {"etag": etag, "last_modified": last_mod}
+        print(f"[data] fetched {name} ({nbytes} B) from {url}", flush=True)
+        return dst, True
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        if not optional:
+            print(f"[data] WARN fetch failed for {url}: {exc}", flush=True)
+        return (dst if dst.is_file() else None), False
+
+def _build_multipart(fields: dict[str, str], file_field: str, filename: str, content_type: str, data: bytes) -> tuple[bytes, str]:
+    boundary = "----KrunkBotsBoundary" + uuid.uuid4().hex
+    parts = []
+    for k, v in fields.items():
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{k}"\r\n\r\n'
+            f"{v}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n".encode("utf-8")
+        + data
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+def _post_ckpt_once(worker_id: int, src: Path, upload_name: str, wave_tag: str, file_sha: str) -> tuple[bool, str]:
+    ctype = "application/json" if upload_name.endswith(".json") else "application/octet-stream"
+    headers = _base_headers(worker_id)
+    headers.update({
+        "X-Krunkbots-Worker": str(worker_id),
+        "X-Krunkbots-Wave": wave_tag,
+        "X-Krunkbots-Filename": upload_name,
+        "X-Krunkbots-Sha256": file_sha,
+    })
+    fields = {
+        "worker_id": str(worker_id),
+        "wave_tag": wave_tag,
+        "filename": upload_name,
+        "sha256": file_sha,
+    }
+    try:
+        sess = _get_http_session()
+        if sess is not None:
+            with src.open("rb") as fh:
+                resp = sess.post(
+                    CKPT_URL,
+                    headers=headers,
+                    data=fields,
+                    files={"file": (upload_name, fh, ctype)},
+                    timeout=HTTP_TIMEOUT_SEC,
+                )
+            if 200 <= resp.status_code < 300:
+                return True, f"HTTP {resp.status_code}"
+            return False, f"HTTP {resp.status_code}: {resp.text[:160]}"
+        else:
+            raw = src.read_bytes()
+            body, mp_ct = _build_multipart(fields, "file", upload_name, ctype, raw)
+            headers["Content-Type"] = mp_ct
+            headers["Content-Length"] = str(len(body))
+            req = urllib.request.Request(CKPT_URL, data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC) as resp:
+                code = resp.getcode()
+                if 200 <= code < 300:
+                    return True, f"HTTP {code}"
+                return False, f"HTTP {code}"
+    except Exception as exc:
+        return False, str(exc)
+
+def _fallback_copy_ckpt(worker_id: int, src: Path, upload_name: str, wave_tag: str) -> Path:
+    drive_mydrive = Path("/content/drive/MyDrive")
+    if drive_mydrive.is_dir():
+        fb_root = drive_mydrive / DRIVE_SUBDIR / "checkpoints" / f"worker_{worker_id}" / wave_tag
+    else:
+        fb_root = LOCAL_DATA / "fallback_checkpoints" / f"worker_{worker_id}" / wave_tag
+    fb_root.mkdir(parents=True, exist_ok=True)
+    dst = fb_root / upload_name
+    tmp = dst.with_suffix(dst.suffix + ".tmp")
+    shutil.copyfile(src, tmp)
+    os.replace(tmp, dst)
+    return dst
+
+def upload_ckpt_file(worker_id: int, src: Path, upload_name: str, wave_tag: str, file_sha: str) -> tuple[bool, str]:
+    last_err = ""
+    for attempt in range(1, 5):
+        ok, info = _post_ckpt_once(worker_id, src, upload_name, wave_tag, file_sha)
+        if ok:
+            with _POST_FAIL_LOCK:
+                _WORKER_POST_FAILURES[worker_id] = 0
+            return True, f"post:{info}"
+        with _POST_FAIL_LOCK:
+            _WORKER_POST_FAILURES[worker_id] = _WORKER_POST_FAILURES.get(worker_id, 0) + 1
+            fail_cnt = _WORKER_POST_FAILURES[worker_id]
+        last_err = info
+        if fail_cnt > 3:
+            break
+        time.sleep(min(2.0 * attempt, 6.0))
+    with _POST_FAIL_LOCK:
+        fail_cnt = _WORKER_POST_FAILURES.get(worker_id, 0)
+    if fail_cnt > 3:
+        fb_dst = _fallback_copy_ckpt(worker_id, src, upload_name, wave_tag)
+        print(
+            f"[ckpt w{worker_id}] POST failed {fail_cnt}x in a row ({last_err}); "
+            f"fallback saved -> {fb_dst}",
+            flush=True,
+        )
+        return True, f"fallback:{fb_dst}"
+    return False, last_err
+
+def prune_local_runs(runs_dir: Path, keep: int) -> None:
+    if not runs_dir.is_dir() or keep <= 0:
+        return
+    dirs = sorted([d for d in runs_dir.iterdir() if d.is_dir()], key=lambda d: d.stat().st_mtime, reverse=True)
+    for old in dirs[keep:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+def run_single_worker_round(
+    slot_idx: int,
+    worker_id: int,
+    round_idx: int,
+    stamp: str,
+    primary_ds: Path,
+    aux_ds: Path | None,
+    profiles_local: Path | None,
+    champion_local: Path | None,
+    primary_sha: str,
+    aux_sha: str,
+    champ_sha: str,
+    runs_root: Path,
+    cache_map: dict[str, str],
+    cs2_train_dir: str = "",
+) -> dict:
+    recipe = RECIPES[worker_id]
+    slot_suffix = f"_s{slot_idx}" if slot_idx >= len(RECIPES) else ""
+    wave_tag = f"{recipe['name']}_r{round_idx}{slot_suffix}_{stamp}"
+    worker_runs = runs_root / f"worker_{worker_id}_slot_{slot_idx}"
+    local_out = worker_runs / wave_tag
+    local_out.mkdir(parents=True, exist_ok=True)
+    seed = int(recipe["seed"]) + round_idx * 97 + slot_idx * 1009
+    bc_epochs = int(recipe["bc_epochs"]) * BC_EPOCH_MULT
+
+    sub_env = {
+        **os.environ,
+        "PYTHONPATH": str(WORK_CODE),
+        "OMP_NUM_THREADS": "2",
+        "MKL_NUM_THREADS": "2",
+        "KRUNKBOTS_PARSED_CACHE_MAP": json.dumps(cache_map),
+        "KRUNKBOTS_PRIMARY_DS_RESOLVED": str(primary_ds.resolve()),
+        "KRUNKBOTS_CS2_MIX_DIR": cs2_train_dir if MIX_CS2 else "",
+        "KRUNKBOTS_CS2_WEIGHT": str(CS2_WEIGHT),
+    }
+    if has_cuda:
+        sub_env["CUDA_VISIBLE_DEVICES"] = "0"
+
+    def _build_trainer_cmd(bs: int) -> list[str]:
+        c = [
+            sys.executable, str(WORK_CODE / "cached_trainer.py"),
+            "--arch", "krbot1",
+            "--dataset", str(primary_ds),
+            "--output-dir", str(local_out),
+            "--batch-size", str(bs),
+            "--bc-epochs", str(bc_epochs),
+            "--refine-mode", str(recipe["refine_mode"]),
+            "--refine-epochs", str(recipe["refine_epochs"]),
+            "--lr", str(recipe["lr"]),
+            "--bc-anchor-coef", str(recipe["anchor_coef"]),
+            "--combat-los-weight", str(recipe["combat_los_weight"]),
+            "--fire-pos-weight", str(recipe["fire_pos_weight"]),
+            "--aim-loss-weight", str(recipe["aim_loss_weight"]),
+            "--aux-head-weight", "0.1",
+            "--tier-weights", str(recipe["tier_weights"]),
+            "--source-weights", CS2_SOURCE_WEIGHTS,
+            "--eval-every", "0",
+            "--cosine-lr",
+            "--export-every-epoch",
+            "--device", DEVICE,
+            "--max-vram-gb", str(PER_WORKER_VRAM_GB),
+            "--time-budget-sec", str(TIME_BUDGET_SEC),
+            "--seed", str(seed),
+        ]
+        if has_cuda:
+            c.append("--amp")
+        if aux_ds is not None:
+            c.extend(["--aux-dataset", str(aux_ds), "--aux-weight", str(recipe["aux_weight"]), "--aux-movement-only"])
+        if profiles_local is not None:
+            c.extend(["--skill-profiles", str(profiles_local)])
+        if champion_local is not None:
+            c.extend(["--warm-start-krbot1", str(champion_local)])
+        return c
+
+    used_batch_size = BATCH_BACKOFF_SCHEDULE[0]
+    print(
+        f"[round {round_idx} s{slot_idx} w{worker_id}] START tag={wave_tag} recipe={recipe['name']} "
+        f"batch_size={used_batch_size} bc_epochs={bc_epochs} primary={primary_ds.name}({primary_sha}) "
+        f"aux={aux_ds.name if aux_ds else 'none'}({aux_sha}) champ={champ_sha}",
+        flush=True,
+    )
+    t0 = time.monotonic()
+    rc = -1
+    for bs_try in BATCH_BACKOFF_SCHEDULE:
+        used_batch_size = bs_try
+        cmd = _build_trainer_cmd(bs_try)
+        try:
+            proc = subprocess.run(cmd, check=False, env=sub_env, cwd=str(WORK_CODE))
+            rc = proc.returncode
+        except Exception as exc:
+            print(f"[round {round_idx} s{slot_idx} w{worker_id}] ERROR launching trainer: {exc}", flush=True)
+            rc = -1
+        if rc == 0:
+            break
+        if bs_try != BATCH_BACKOFF_SCHEDULE[-1]:
+            print(
+                f"[round {round_idx} s{slot_idx} w{worker_id}] WARN rc={rc} at batch_size={bs_try}; backing off",
+                flush=True,
+            )
+    elapsed = time.monotonic() - t0
+    hw_post = query_gpu_stats()
+
+    if rc != 0:
+        print(
+            f"[round {round_idx} s{slot_idx} w{worker_id}] trainer exited rc={rc} after {elapsed:.1f}s "
+            f"gpu_util={hw_post['gpu_util_pct']}% vram={hw_post['vram_used_mb']:.0f}MB",
+            flush=True,
+        )
+        return {"slot_idx": slot_idx, "worker_id": worker_id, "rc": rc, "elapsed_sec": round(elapsed, 2), "published": 0}
+
+    # Build weight-space uniform Model Soup over the last 3 exported epoch checkpoints.
+    ep_krbots = sorted(local_out.glob("policy_weights_epoch*.krbot"))
+    if len(ep_krbots) >= 2:
+        soup_inputs = [str(p) for p in ep_krbots[-3:]]
+        soup_cmd = [
+            sys.executable, str(WORK_CODE / "model_soup.py"),
+            *soup_inputs,
+            "--mode", "uniform",
+            "--out", str(local_out / "policy_weights_soup_last3.krbot"),
+            "--out-json", str(local_out / "policy_weights_soup_last3.json"),
+        ]
+        subprocess.run(soup_cmd, check=False, env=sub_env, cwd=str(WORK_CODE))
+
+    # Run Epoch Arena validation over all produced .krbot checkpoints in this round.
+    all_krbots = sorted(local_out.glob("*.krbot"))
+    if all_krbots:
+        arena_cmd = [
+            sys.executable, str(WORK_CODE / "epoch_arena_tournament.py"),
+            *[str(p) for p in all_krbots],
+            "--out-dir", str(local_out / "arena"),
+            "--validate-only",
+        ]
+        subprocess.run(arena_cmd, check=False, env=sub_env, cwd=str(WORK_CODE))
+
+    epochs_total = bc_epochs + int(recipe["refine_epochs"])
+    ep_per_min = (epochs_total / max(elapsed / 60.0, 1e-6))
+
+    # Generate .meta.json sidecars for every .krbot and upload concurrently via ThreadPoolExecutor + keep-alive Session.
+    for f in sorted(local_out.iterdir()):
+        if not (f.is_file() and f.suffix == ".krbot"):
+            continue
+        f_sha = sha256_file(f)
+        cmeta = {
+            "worker_id": worker_id,
+            "slot_idx": slot_idx,
+            "recipe": recipe["name"],
+            "round": round_idx,
+            "wave_tag": wave_tag,
+            "file": f.name,
+            "sha256": f_sha,
+            "bytes": f.stat().st_size,
+            "seed": seed,
+            "batch_size": used_batch_size,
+            "elapsed_sec": round(elapsed, 2),
+            "epochs_per_min": round(ep_per_min, 2),
+            "gpu_name": hw_post["gpu_name"],
+            "gpu_util_pct": hw_post["gpu_util_pct"],
+            "vram_used_mb": hw_post["vram_used_mb"],
+            "primary_dataset_sha16": primary_sha,
+            "aux_dataset_sha16": aux_sha,
+            "warm_start_sha16": champ_sha,
+            "updated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        meta_local = local_out / (f.stem + ".meta.json")
+        meta_local.write_text(json.dumps(cmeta, indent=2) + "\n", encoding="utf-8")
+
+    # Primary checkpoint uses <wave_tag>_w<index>.krbot (+ .json, .meta.json)
+    primary_stem = "policy_weights" if (local_out / "policy_weights.krbot").is_file() else (
+        all_krbots[-1].stem if all_krbots else ""
+    )
+    upload_jobs: list[tuple[Path, str, str]] = []
+    for f in sorted(local_out.iterdir()):
+        if not (f.is_file() and f.suffix in (".krbot", ".json", ".csv")):
+            continue
+        if f.name == f"{primary_stem}.krbot":
+            upload_name = f"{wave_tag}_w{worker_id}.krbot"
+        elif f.name == f"{primary_stem}.json":
+            upload_name = f"{wave_tag}_w{worker_id}.json"
+        elif f.name == f"{primary_stem}.meta.json":
+            upload_name = f"{wave_tag}_w{worker_id}.meta.json"
+        else:
+            upload_name = f"{wave_tag}_w{worker_id}__{f.name}"
+        upload_jobs.append((f, upload_name, sha256_file(f)))
+
+    t_up = time.monotonic()
+    published = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=UPLOAD_THREADS) as up_pool:
+        up_futs = {
+            up_pool.submit(upload_ckpt_file, worker_id, f, upload_name, wave_tag, f_sha): upload_name
+            for f, upload_name, f_sha in upload_jobs
+        }
+        for fut in concurrent.futures.as_completed(up_futs):
+            upload_name = up_futs[fut]
+            try:
+                ok, status_msg = fut.result()
+            except Exception as exc:
+                ok, status_msg = False, str(exc)
+            if ok:
+                published += 1
+            else:
+                print(f"[round {round_idx} s{slot_idx} w{worker_id}] WARN upload failed for {upload_name}: {status_msg}", flush=True)
+    up_elapsed = time.monotonic() - t_up
+
+    round_meta = {
+        "worker_id": worker_id,
+        "slot_idx": slot_idx,
+        "recipe": recipe["name"],
+        "round": round_idx,
+        "wave_tag": wave_tag,
+        "seed": seed,
+        "batch_size": used_batch_size,
+        "epochs_total": epochs_total,
+        "elapsed_sec": round(elapsed, 2),
+        "upload_sec": round(up_elapsed, 2),
+        "epochs_per_min": round(ep_per_min, 2),
+        "gpu_name": hw_post["gpu_name"],
+        "gpu_util_pct": hw_post["gpu_util_pct"],
+        "vram_used_mb": hw_post["vram_used_mb"],
+        "vram_total_gb": hw_post["vram_total_gb"],
+        "primary_dataset_sha16": primary_sha,
+        "aux_dataset_sha16": aux_sha,
+        "warm_start_sha16": champ_sha,
+        "published_files": published,
+        "updated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    rm_local = local_out / "worker_meta.json"
+    rm_local.write_text(json.dumps(round_meta, indent=2) + "\n", encoding="utf-8")
+    upload_ckpt_file(worker_id, rm_local, f"{wave_tag}_w{worker_id}__worker_meta.json", wave_tag, sha256_file(rm_local))
+
+    prune_local_runs(worker_runs, KEEP_LOCAL_RUNS)
+    primary_krbot_path = str(local_out / f"{primary_stem}.krbot") if primary_stem else ""
+    print(
+        f"[round {round_idx} s{slot_idx} w{worker_id}] DONE elapsed={elapsed:.1f}s upload={up_elapsed:.1f}s "
+        f"throughput={ep_per_min:.2f}ep/min batch_size={used_batch_size} "
+        f"gpu={hw_post['gpu_name']} util={hw_post['gpu_util_pct']}% vram={hw_post['vram_used_mb']:.0f}MB "
+        f"published={published} -> {CKPT_URL}",
+        flush=True,
+    )
+    return {
+        "slot_idx": slot_idx,
+        "worker_id": worker_id,
+        "rc": 0,
+        "elapsed_sec": round(elapsed, 2),
+        "upload_sec": round(up_elapsed, 2),
+        "ep_per_min": round(ep_per_min, 2),
+        "epochs_total": epochs_total,
+        "batch_size": used_batch_size,
+        "published": published,
+        "primary_krbot": primary_krbot_path,
+        "wave_tag": wave_tag,
+    }
+
+# --- 5. Continuous auto-looping multi-worker parallel GPU training loop ---
+round_idx = 0
+best_cs2_soup_val_loss: float | None = None
+runs_root = LOCAL_DATA / "runs"
+runs_root.mkdir(parents=True, exist_ok=True)
+
+while True:
+    if MAX_ROUNDS > 0 and round_idx >= MAX_ROUNDS:
+        print(f"[session] reached MAX_ROUNDS={MAX_ROUNDS}, stopping.")
+        break
+
+    round_start = time.monotonic()
+    print(f"[round {round_idx}] pulling latest wave inputs from {DATA_URL} ...", flush=True)
+
+    dagger_local, d_upd = fetch_if_updated("dagger.krdemo", LOCAL_DATA / "dagger.krdemo", optional=False)
+    enriched_gz_local, eg_upd = fetch_if_updated("enriched.jsonl.gz", LOCAL_DATA / "enriched.jsonl.gz", optional=False)
+    enriched_local, e_upd = fetch_if_updated("enriched.jsonl", LOCAL_DATA / "enriched.jsonl", optional=True)
+    profiles_local, _ = fetch_if_updated("player_skill_profiles.json", LOCAL_DATA / "player_skill_profiles.json", optional=True)
+    champion_local, c_upd = fetch_if_updated("champion.krbot", LOCAL_DATA / "champion.krbot", optional=False)
+    cs2_krdemo_local, cs2k_upd = fetch_if_updated("cs2_enriched.krdemo", LOCAL_DATA / "cs2_enriched.krdemo", optional=True)
+    cs2_jsonl_local, cs2j_upd = fetch_if_updated("cs2_enriched.jsonl.gz", LOCAL_DATA / "cs2_enriched.jsonl.gz", optional=True)
+    cs2_big_krdemo_local, cs2b_upd = fetch_if_updated("cs2_9216090725219723660.krdemo", LOCAL_DATA / "cs2_9216090725219723660.krdemo", optional=True)
+    fetch_if_updated("cs2_aggregates.json", LOCAL_DATA / "cs2_aggregates.json", optional=True)
+    fetch_if_updated("cs2_meta.json", LOCAL_DATA / "cs2_meta.json", optional=True)
+
+    if dagger_local is None and enriched_gz_local is None and enriched_local is None:
+        print(f"[round {round_idx}] no datasets available at {DATA_URL} yet; sleeping {ROUND_COOLDOWN_SEC}s", flush=True)
+        if not CONTINUOUS:
+            break
+        time.sleep(max(10.0, ROUND_COOLDOWN_SEC))
+        continue
+
+    primary_ds = dagger_local if dagger_local is not None else (enriched_gz_local or enriched_local)
+    aux_ds = (enriched_gz_local or enriched_local) if dagger_local is not None else None
+    cs2_sources = [p for p in (cs2_krdemo_local, cs2_big_krdemo_local) if p is not None]
+    if not cs2_sources and cs2_jsonl_local is not None:
+        cs2_sources = [cs2_jsonl_local]
+    primary_sha = sha256_file(primary_ds)[:16] if primary_ds is not None else "none"
+    aux_sha = sha256_file(aux_ds)[:16] if aux_ds is not None else "none"
+    prof_sha = sha256_file(profiles_local)[:16] if profiles_local is not None else "none"
+    champ_sha = sha256_file(champion_local)[:16] if champion_local is not None else "none"
+    cs2_sha = hashlib.sha256(",".join(sha256_file(p)[:16] for p in cs2_sources).encode("ascii")).hexdigest()[:16] if cs2_sources else "none"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+    # Parse primary + aux datasets once and share cached .npy arrays across all parallel workers.
+    cache_map = prepare_dataset_cache(primary_ds, aux_ds, profiles_local, primary_sha, aux_sha, prof_sha)
+    krunk_rows = 0
+    krunk_val_obs = None
+    krunk_val_act = None
+    if primary_ds is not None:
+        p_cdir = cache_map.get(str(primary_ds.resolve()))
+        if p_cdir and (Path(p_cdir) / "meta.json").is_file():
+            krunk_rows = int(json.loads((Path(p_cdir) / "meta.json").read_text(encoding="utf-8")).get("rows", 0))
+            _ko = np.load(Path(p_cdir) / "obs.npy")
+            _ka = np.load(Path(p_cdir) / "act.npy")
+            krunk_val_obs = np.ascontiguousarray(_ko[-min(5000, len(_ko)):], dtype=np.float32)
+            krunk_val_act = np.ascontiguousarray(_ka[-min(5000, len(_ka)):], dtype=np.float32)
+            del _ko, _ka
+    cs2_info = prepare_cs2_splits(cs2_sources, cs2_sha, krunk_rows, CS2_RATIO) if (MIX_CS2 and cs2_sources) else {
+        "train_dir": "", "val_obs": None, "val_act": None, "train_rows": 0, "val_rows": 0, "total_rows": 0
+    }
+    cs2_train_rows = cs2_info["train_rows"]
+    cs2_val_rows = cs2_info["val_rows"]
+    actual_cs2_ratio = (cs2_train_rows / max(krunk_rows + cs2_train_rows, 1)) if cs2_train_rows > 0 else 0.0
+
+    print(
+        f"[round {round_idx}] LAUNCHING {len(ACTIVE_SLOTS)} parallel workers {ACTIVE_WORKER_IDS} "
+        f"updated=(d:{d_upd},eg:{eg_upd},e:{e_upd},c:{c_upd},cs2k:{cs2k_upd},cs2b:{cs2b_upd},cs2j:{cs2j_upd}) "
+        f"mix=(krunk:{krunk_rows},cs2:{cs2_train_rows},val:{cs2_val_rows},ratio:{actual_cs2_ratio:.3f},sw:{CS2_SOURCE_WEIGHTS},mask:{CS2_SLOT_MASK_DESC})",
+        flush=True,
+    )
+
+    results = []
+    gpu_util_samples: list[float] = []
+    gpu_vram_samples: list[float] = []
+    stop_sampler = threading.Event()
+
+    def _gpu_sampler() -> None:
+        while not stop_sampler.is_set():
+            st = query_gpu_stats()
+            gpu_util_samples.append(float(st["gpu_util_pct"]))
+            gpu_vram_samples.append(float(st["vram_used_mb"]))
+            stop_sampler.wait(2.0)
+
+    sampler_thread = threading.Thread(target=_gpu_sampler, daemon=True)
+    sampler_thread.start()
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(ACTIVE_SLOTS)) as pool:
+            futs = [
+                pool.submit(
+                    run_single_worker_round,
+                    slot_idx, wid, round_idx, stamp, primary_ds, aux_ds, profiles_local, champion_local,
+                    primary_sha, aux_sha, champ_sha, runs_root, cache_map, cs2_info["train_dir"],
+                )
+                for slot_idx, wid in ACTIVE_SLOTS
+            ]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    results.append(fut.result())
+                except Exception as exc:
+                    print(f"[round {round_idx}] WORKER EXCEPTION: {exc}", flush=True)
+    finally:
+        stop_sampler.set()
+        sampler_thread.join(timeout=5.0)
+
+    round_elapsed = time.monotonic() - round_start
+    hw_round = query_gpu_stats()
+    ok_cnt = sum(1 for r in results if r.get("rc") == 0)
+    pub_cnt = sum(r.get("published", 0) for r in results)
+    tot_epochs = sum(r.get("epochs_total", 0) for r in results if r.get("rc") == 0)
+    u_mean = (sum(gpu_util_samples) / len(gpu_util_samples)) if gpu_util_samples else hw_round["gpu_util_pct"]
+    u_min = min(gpu_util_samples) if gpu_util_samples else hw_round["gpu_util_pct"]
+    u_max = max(gpu_util_samples) if gpu_util_samples else hw_round["gpu_util_pct"]
+    v_peak = max(gpu_vram_samples) if gpu_vram_samples else hw_round["vram_used_mb"]
+
+    # Separate Krunk-only and CS2-only validation metrics + independent CS2-only Model Soup candidate line.
+    cs2_scored: list[tuple[float, Path, dict]] = []
+    krunk_val_losses: list[float] = []
+    for r in results:
+        pk = r.get("primary_krbot", "")
+        if r.get("rc") == 0 and pk and Path(pk).is_file():
+            if krunk_val_obs is not None:
+                kvl = eval_krbot_cs2_val_loss(Path(pk), krunk_val_obs, krunk_val_act)
+                if kvl is not None:
+                    krunk_val_losses.append(kvl)
+            if cs2_info["val_obs"] is not None:
+                vl = eval_krbot_cs2_val_loss(Path(pk), cs2_info["val_obs"], cs2_info["val_act"])
+                if vl is not None:
+                    cs2_scored.append((vl, Path(pk), r))
+    cs2_scored.sort(key=lambda x: x[0])
+    krunk_val_best = min(krunk_val_losses) if krunk_val_losses else float("nan")
+
+    cs2_val_best = cs2_scored[0][0] if cs2_scored else float("nan")
+    cs2_soup_val = float("nan")
+    cs2_verdict = "SKIP"
+    if len(cs2_scored) >= 2:
+        cs2_soup_dir = runs_root / "cs2_soup" / f"cs2_champion_r{round_idx}_{stamp}"
+        cs2_soup_dir.mkdir(parents=True, exist_ok=True)
+        soup_krbot = cs2_soup_dir / "cs2_champion_soup.krbot"
+        soup_json = cs2_soup_dir / "cs2_champion_soup.json"
+        top_inputs = [str(p) for _, p, _ in cs2_scored[:3]]
+        subprocess.run(
+            [
+                sys.executable, str(WORK_CODE / "model_soup.py"),
+                *top_inputs,
+                "--mode", "uniform",
+                "--out", str(soup_krbot),
+                "--out-json", str(soup_json),
+            ],
+            check=False,
+            env={**os.environ, "PYTHONPATH": str(WORK_CODE)},
+            cwd=str(WORK_CODE),
+        )
+        if soup_krbot.is_file():
+            svl = eval_krbot_cs2_val_loss(soup_krbot, cs2_info["val_obs"], cs2_info["val_act"])
+            if svl is not None:
+                cs2_soup_val = svl
+                if best_cs2_soup_val_loss is None or svl <= best_cs2_soup_val_loss:
+                    best_cs2_soup_val_loss = svl
+                    cs2_verdict = "KEEP"
+                else:
+                    cs2_verdict = "REVERT"
+                cs2_wave_tag = f"cs2_champion_soup_r{round_idx}_{stamp}"
+                cs2_meta = {
+                    "candidate_line": "cs2_champion",
+                    "round": round_idx,
+                    "wave_tag": cs2_wave_tag,
+                    "krunk_rows": krunk_rows,
+                    "cs2_train_rows": cs2_train_rows,
+                    "cs2_val_rows": cs2_val_rows,
+                    "cs2_ratio_cfg": CS2_RATIO,
+                    "cs2_ratio_actual": round(actual_cs2_ratio, 4),
+                    "cs2_weight": CS2_WEIGHT,
+                    "cs2_val_loss_best_worker": round(cs2_val_best, 6),
+                    "cs2_soup_val_loss": round(cs2_soup_val, 6),
+                    "cs2_verdict": cs2_verdict,
+                    "ingredients": [Path(p).name for p in top_inputs],
+                    "sha256": sha256_file(soup_krbot),
+                    "updated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+                soup_meta_p = cs2_soup_dir / "cs2_champion_soup.meta.json"
+                soup_meta_p.write_text(json.dumps(cs2_meta, indent=2) + "\n", encoding="utf-8")
+                if cs2_verdict == "KEEP":
+                    for f_p, u_n in [
+                        (soup_krbot, f"{cs2_wave_tag}_w0.krbot"),
+                        (soup_json, f"{cs2_wave_tag}_w0.json"),
+                        (soup_meta_p, f"{cs2_wave_tag}_w0.meta.json"),
+                    ]:
+                        if f_p.is_file():
+                            ok_u, _ = upload_ckpt_file(0, f_p, u_n, cs2_wave_tag, sha256_file(f_p))
+                            if ok_u:
+                                pub_cnt += 1
+        prune_local_runs(runs_root / "cs2_soup", KEEP_LOCAL_RUNS)
+
+    print(
+        f"[round {round_idx}] CS2 MIX enabled={MIX_CS2} krunk_rows={krunk_rows} "
+        f"cs2_rows={cs2_train_rows} cs2_val_rows={cs2_val_rows} "
+        f"source_weights={CS2_SOURCE_WEIGHTS} w_j_mean={CS2_WEIGHT:.4f} "
+        f"ratio_cfg={CS2_RATIO:.3f} ratio_actual={actual_cs2_ratio:.3f} "
+        f"mask={CS2_SLOT_MASK_DESC} total_epochs={tot_epochs} "
+        f"krunk_val_loss_best={krunk_val_best:.4f} cs2_val_loss_best={cs2_val_best:.4f} "
+        f"cs2_soup_val_loss={cs2_soup_val:.4f} cs2_verdict={cs2_verdict}",
+        flush=True,
+    )
+    print(
+        f"[round {round_idx}] SESSION DONE ok={ok_cnt}/{len(ACTIVE_SLOTS)} "
+        f"total_epochs={tot_epochs} published={pub_cnt} wall={round_elapsed:.1f}s "
+        f"batch_size={BATCH_SIZE} gpu={hw_round['gpu_name']} "
+        f"util_mean={u_mean:.1f}% util_min={u_min:.1f}% util_max={u_max:.1f}% "
+        f"vram_peak={v_peak:.0f}MB samples={len(gpu_util_samples)}",
+        flush=True,
+    )
+
+    round_idx += 1
+    if not CONTINUOUS:
+        break
+    time.sleep(max(1.0, ROUND_COOLDOWN_SEC))
+
+print(f"[session] LOOP EXITED after {round_idx} round(s). Checkpoints posted to {CKPT_URL}.")

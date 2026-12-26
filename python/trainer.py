@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import ctypes
 import gzip
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -27,7 +29,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, TensorDataset
 
 OBS_DIM = 48
 ACT_DIM = 14
@@ -158,11 +159,16 @@ GOAL_DIST_SCALE = np.float32(100.0)
 GOAL_YAW_ERR_SCALE = np.float32(math.pi)
 NEXT_TURN_WEIGHT = np.float32(0.25)
 AIR_TIME_SCALE = np.float32(2.0)
+# Canonical strafe phase rate (rad/s) matching offline_lobby_farm.rs and c/kn_policy.c
+STRAFE_PHASE_RATE = 2.8
 
 # Action index groups matching DecodedAction::from_raw
 BINARY_ACTION_IDXS = [2, 3, 4, 7]  # jump, crouch, fire, reload
 CONT_ACTION_IDXS = [0, 1, 5, 6, 8]  # move_z, move_x, aim_dyaw, aim_dpitch, strafe_bias
 RESERVED_ACTION_IDXS = [9, 10, 11, 12, 13]
+# Movement-only subsets within BINARY_ACTION_IDXS and CONT_ACTION_IDXS
+MOVEMENT_BIN_MASK = [1.0, 1.0, 0.0, 0.0]  # jump, crouch (exclude fire, reload)
+MOVEMENT_CONT_MASK = [1.0, 1.0, 0.0, 0.0, 1.0]  # move_z, move_x, strafe_bias (exclude aim_dyaw, aim_dpitch)
 
 METRICS_COLUMNS: List[str] = [
     "stage",
@@ -193,6 +199,37 @@ def clamp_finite_f32(x: float, lo: float, hi: float) -> np.float32:
     if xf > np.float32(hi):
         return np.float32(hi)
     return xf
+
+
+def _load_libm_f32() -> Tuple[Any, Any]:
+    try:
+        libm = ctypes.CDLL("libm.so.6")
+        libm.sinf.argtypes = [ctypes.c_float]
+        libm.sinf.restype = ctypes.c_float
+        libm.cosf.argtypes = [ctypes.c_float]
+        libm.cosf.restype = ctypes.c_float
+        return libm.sinf, libm.cosf
+    except OSError:
+        return None, None
+
+
+_LIBM_SINF, _LIBM_COSF = _load_libm_f32()
+
+
+def _sinf32(xf: np.float32) -> np.float32:
+    if not np.isfinite(xf):
+        return np.float32(0.0)
+    if _LIBM_SINF is not None:
+        return np.float32(_LIBM_SINF(float(xf)))
+    return np.sin(xf)
+
+
+def _cosf32(xf: np.float32) -> np.float32:
+    if not np.isfinite(xf):
+        return np.float32(1.0)
+    if _LIBM_COSF is not None:
+        return np.float32(_LIBM_COSF(float(xf)))
+    return np.cos(xf)
 
 
 def build_feature_vector(
@@ -248,8 +285,8 @@ def build_feature_vector(
     o[12] = clamp_finite_f32(hp_ratio, 0.0, 1.0)
     o[13] = np.float32(1.0 if reload_active else 0.0)
     yf = np.float32(yaw)
-    o[14] = np.sin(yf) if np.isfinite(yf) else np.float32(0.0)
-    o[15] = np.cos(yf) if np.isfinite(yf) else np.float32(1.0)
+    o[14] = _sinf32(yf)
+    o[15] = _cosf32(yf)
     o[16] = clamp_finite_f32(np.float32(pitch) / PITCH_SCALE, -1.0, 1.0)
     o[17] = np.float32(1.0 if has_enemy else 0.0)
     o[18] = clamp_finite_f32(np.float32(enemy_rel_pos[0]) / ENEMY_REL_POS_SCALE, -3.0, 3.0)
@@ -280,7 +317,7 @@ def build_feature_vector(
     o[45] = clamp_finite_f32(behavior_code, 0.0, 1.0)
     o[46] = clamp_finite_f32(np.float32(air_time) / AIR_TIME_SCALE, 0.0, 1.0)
     sf = np.float32(strafe_phase)
-    o[47] = np.sin(sf) if np.isfinite(sf) else np.float32(0.0)
+    o[47] = _sinf32(sf)
     return o
 
 
@@ -290,11 +327,118 @@ def axes_from_input_mask(mask: int) -> Tuple[float, float]:
     return fwd, right
 
 
+KRDEMO1_MAGIC = b"KRDEMO1\x00"
+
+
+def parse_tier_weights(spec: str) -> Dict[str, float]:
+    """Parse 'S:2.0,A:1.5,B:1.0,C:0.5,D:0.25' into a tier -> weight dict."""
+    out: Dict[str, float] = {}
+    for item in (spec or "").split(","):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip().upper()
+        try:
+            w = float(v.strip())
+        except ValueError:
+            continue
+        if k and math.isfinite(w) and w > 0.0:
+            out[k] = w
+    return out
+
+
+def load_skill_tier_map(profiles_path: Optional[Path]) -> Dict[str, str]:
+    """Load player_key / (match_id:player_id) -> tier map from player_skill_profiles.json."""
+    if profiles_path is None or not profiles_path.is_file():
+        return {}
+    data = json.loads(profiles_path.read_text(encoding="utf-8"))
+    tier_map: Dict[str, str] = {}
+    for prof in data.get("human_profiles") or []:
+        tier = str(prof.get("tier", "")).strip().upper()
+        if not tier:
+            continue
+        pk = str(prof.get("player_key", "")).strip()
+        if pk:
+            tier_map[pk] = tier
+        mid = str(prof.get("match_id", "")).strip()
+        pid = prof.get("player_id")
+        if mid and pid is not None:
+            tier_map[f"{mid}:{int(pid)}"] = tier
+    return tier_map
+
+
+def _load_krdemo(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, bool]:
+    """Load real-map DAgger rollout KRDEMO1 binary (8-byte magic + N*(48+14) f32 frames)."""
+    raw = path.read_bytes()
+    if len(raw) < 8 or raw[:8] != KRDEMO1_MAGIC:
+        raise ValueError(f"Invalid KRDEMO1 magic in {path}")
+    frame_floats = OBS_DIM + ACT_DIM
+    frame_bytes = frame_floats * 4
+    body_len = len(raw) - 8
+    if body_len == 0 or (body_len % frame_bytes) != 0:
+        raise ValueError(f"Invalid KRDEMO1 body length {body_len} in {path}")
+    arr = np.frombuffer(raw[8:], dtype="<f4").reshape(-1, frame_floats)
+    obs_mat = np.array(arr[:, :OBS_DIM], dtype=np.float32, copy=True)
+    act_mat = np.array(arr[:, OBS_DIM:], dtype=np.float32, copy=True)
+    if not (np.all(np.isfinite(obs_mat)) and np.all(np.isfinite(act_mat))):
+        raise ValueError(f"Dataset {path} contains non-finite values")
+    mode_arr = np.zeros(len(obs_mat), dtype=np.int64)
+    return obs_mat, act_mat, mode_arr, False, False
+
+
 def load_dataset_with_modes(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, bool]:
-    """Load compiled .npz or v2 .jsonl/.jsonl.gz into (obs[N,48], act[N,14], mode_ids[N], is_synthetic, is_real_human)."""
+    """Load compiled .npz, .krdemo, or v2/v4 .jsonl/.jsonl.gz into (obs[N,48], act[N,14], mode_ids[N], is_synthetic, is_real_human)."""
     if path.suffix == ".npz":
         return _load_npz(path)
+    if path.suffix == ".krdemo":
+        return _load_krdemo(path)
     return _load_jsonl(path)
+
+
+def parse_source_weights(spec: str) -> Dict[str, float]:
+    """Parse 'cs2_demo:0.15,krunker_ws_self:1.0' into a source -> weight dict."""
+    out: Dict[str, float] = {}
+    for item in (spec or "").split(","):
+        item = item.strip()
+        if not item or ":" not in item:
+            continue
+        k, v = item.split(":", 1)
+        k = k.strip()
+        try:
+            w = float(v.strip())
+        except ValueError:
+            continue
+        if k and math.isfinite(w) and w > 0.0:
+            out[k] = w
+    return out
+
+
+def load_dataset_weighted(
+    path: Path,
+    tier_map: Optional[Dict[str, str]] = None,
+    tier_weights: Optional[Dict[str, float]] = None,
+    combat_los_weight: float = 1.0,
+    default_weight: float = 1.0,
+    source_weights: Optional[Dict[str, float]] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, bool, bool]:
+    """Load dataset plus per-sample weights (skill-tier + per-source + combat LOS emphasis)."""
+    if path.suffix in (".jsonl", ".gz") and (tier_map or tier_weights or source_weights):
+        obs, act, mode_arr, weights, is_syn, is_hum = _load_jsonl_weighted(
+            path,
+            tier_map=tier_map or {},
+            tier_weights=tier_weights or {},
+            default_weight=default_weight,
+            source_weights=source_weights or {},
+        )
+    else:
+        obs, act, mode_arr, is_syn, is_hum = load_dataset_with_modes(path)
+        weights = np.full(len(obs), float(default_weight), dtype=np.float32)
+
+    if combat_los_weight > 1.0:
+        los_mask = obs[:, 25] > 0.5
+        weights = np.where(los_mask, weights * np.float32(combat_los_weight), weights).astype(np.float32)
+    return obs, act, mode_arr, weights, is_syn, is_hum
 
 
 def load_dataset(path: Path) -> Tuple[np.ndarray, np.ndarray, bool, bool]:
@@ -323,6 +467,26 @@ def _load_npz(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, boo
     hp = data["hp"]
     client_dt_ms = data["client_dt_ms"]
     jump_occurred = data["jump_occurred"]
+    has_enemy_arr = data["has_enemy"] if "has_enemy" in data else None
+    enemy_rel_pos_arr = data["enemy_rel_pos"] if "enemy_rel_pos" in data else None
+    enemy_rel_vel_arr = data["enemy_rel_vel"] if "enemy_rel_vel" in data else None
+    enemy_dist_arr = data["enemy_dist"] if "enemy_dist" in data else None
+    enemy_los_arr = data["enemy_los"] if "enemy_los" in data else None
+    enemy_yaw_err_arr = data["enemy_yaw_err"] if "enemy_yaw_err" in data else None
+    enemy_pitch_err_arr = data["enemy_pitch_err"] if "enemy_pitch_err" in data else None
+    enemy_hp_ratio_arr = data["enemy_hp_ratio"] if "enemy_hp_ratio" in data else None
+    rays_8_arr = data["rays_8"] if "rays_8" in data else None
+    weapon_class_arr = data["weapon_class"] if "weapon_class" in data else None
+    weapon_range_arr = data["weapon_range"] if "weapon_range" in data else None
+    ammo_ratio_arr = data["ammo_ratio"] if "ammo_ratio" in data else None
+    reload_active_arr = data["reload_active"] if "reload_active" in data else None
+    arc_clearance_arr = data["arc_clearance"] if "arc_clearance" in data else None
+    threat_yaw_err_arr = data["threat_yaw_err"] if "threat_yaw_err" in data else None
+    goal_dist_arr = data["goal_dist"] if "goal_dist" in data else None
+    goal_yaw_err_arr = data["goal_yaw_err"] if "goal_yaw_err" in data else None
+    next_turn_angle_arr = data["next_turn_angle"] if "next_turn_angle" in data else None
+    stuck_ratio_arr = data["stuck_ratio"] if "stuck_ratio" in data else None
+    behavior_code_arr = data["behavior_code"] if "behavior_code" in data else None
 
     obs_list: List[np.ndarray] = []
     act_list: List[np.ndarray] = []
@@ -347,7 +511,47 @@ def _load_npz(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, boo
                 air_t += dt
             if bool(jump_occurred[i]):
                 bhop_chain = min(20.0, bhop_chain + 1.0)
-            strafe_phase += dt * 4.0
+            strafe_phase = (strafe_phase + dt * STRAFE_PHASE_RATE) % (2.0 * math.pi)
+
+            if enemy_los_arr is not None and has_enemy_arr is not None:
+                perceived = bool(has_enemy_arr[i]) and bool(enemy_los_arr[i])
+            elif enemy_los_arr is not None:
+                perceived = bool(enemy_los_arr[i])
+            elif has_enemy_arr is not None:
+                perceived = bool(has_enemy_arr[i])
+            else:
+                perceived = False
+
+            if perceived and enemy_rel_pos_arr is not None:
+                e_rel_pos = (
+                    float(enemy_rel_pos_arr[i, 0]),
+                    float(enemy_rel_pos_arr[i, 1]),
+                    float(enemy_rel_pos_arr[i, 2]),
+                )
+            else:
+                e_rel_pos = (0.0, 0.0, 0.0)
+            if perceived and enemy_rel_vel_arr is not None:
+                e_rel_vel = (
+                    float(enemy_rel_vel_arr[i, 0]),
+                    float(enemy_rel_vel_arr[i, 1]),
+                    float(enemy_rel_vel_arr[i, 2]),
+                )
+            else:
+                e_rel_vel = (0.0, 0.0, 0.0)
+            e_dist = float(enemy_dist_arr[i]) if (perceived and enemy_dist_arr is not None) else 100.0
+            e_yaw_err = float(enemy_yaw_err_arr[i]) if (perceived and enemy_yaw_err_arr is not None) else 0.0
+            e_pitch_err = float(enemy_pitch_err_arr[i]) if (perceived and enemy_pitch_err_arr is not None) else 0.0
+            e_hp_ratio = float(enemy_hp_ratio_arr[i]) if (perceived and enemy_hp_ratio_arr is not None) else 1.0
+            r8 = (
+                tuple(float(v) for v in rays_8_arr[i])
+                if rays_8_arr is not None
+                else (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+            )
+            arc_clr = (
+                float(arc_clearance_arr[i])
+                if arc_clearance_arr is not None
+                else min(r8[0], r8[1], r8[7])
+            )
 
             o = build_feature_vector(
                 self_pos=(float(pos[i, 0]), float(pos[i, 1]), float(pos[i, 2])),
@@ -356,10 +560,30 @@ def _load_npz(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, boo
                 crouching=float(crouch_val[i]) > 0.5,
                 slide_timer=float(slide_timer[i]),
                 can_slide=float(slide_timer[i]) <= 0.0,
+                ammo_ratio=float(ammo_ratio_arr[i]) if ammo_ratio_arr is not None else 1.0,
                 hp_ratio=float(hp[i]) / 100.0,
+                reload_active=bool(reload_active_arr[i]) if reload_active_arr is not None else False,
                 yaw=float(yaw[i]),
                 pitch=float(pitch[i]),
+                has_enemy=perceived,
+                enemy_rel_pos=e_rel_pos,
+                enemy_rel_vel=e_rel_vel,
+                enemy_dist=e_dist,
+                enemy_los=perceived,
+                enemy_yaw_err=e_yaw_err,
+                enemy_pitch_err=e_pitch_err,
+                enemy_hp_ratio=e_hp_ratio,
+                rays_8=r8,
+                weapon_class=float(weapon_class_arr[i]) if weapon_class_arr is not None else 0.0,
+                weapon_range=float(weapon_range_arr[i]) if weapon_range_arr is not None else 100.0,
                 bhop_chain=bhop_chain,
+                arc_clearance=arc_clr,
+                threat_yaw_err=float(threat_yaw_err_arr[i]) if threat_yaw_err_arr is not None else 0.0,
+                goal_dist=float(goal_dist_arr[i]) if goal_dist_arr is not None else 0.0,
+                goal_yaw_err=float(goal_yaw_err_arr[i]) if goal_yaw_err_arr is not None else 0.0,
+                next_turn_angle=float(next_turn_angle_arr[i]) if next_turn_angle_arr is not None else 0.0,
+                stuck_ratio=float(stuck_ratio_arr[i]) if stuck_ratio_arr is not None else 0.0,
+                behavior_code=float(behavior_code_arr[i]) if behavior_code_arr is not None else (0.5 if perceived else 0.0),
                 air_time=air_t,
                 strafe_phase=strafe_phase,
             )
@@ -393,7 +617,13 @@ def _load_npz(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, boo
     return obs_mat, act_mat, mode_arr, is_synthetic, is_real_human
 
 
-def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, bool]:
+def _load_jsonl_weighted(
+    path: Path,
+    tier_map: Dict[str, str],
+    tier_weights: Dict[str, float],
+    default_weight: float = 1.0,
+    source_weights: Optional[Dict[str, float]] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, bool, bool]:
     from compile_dataset import _is_verified_human, _validate_episode_stream, _validate_record_integrity
 
     opener = gzip.open if path.suffix == ".gz" else open
@@ -409,7 +639,9 @@ def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, b
             _validate_record_integrity(r, path, lineno)
             if r.get("synthetic", False):
                 any_synthetic = True
-            if not _is_verified_human(r):
+            hp = r.get("human_proof")
+            has_crypto_proof = isinstance(hp, dict) and bool(hp.get("crypto_verified"))
+            if not (_is_verified_human(r) and has_crypto_proof):
                 all_human = False
             key = (
                 str(r.get("match_id", r.get("episode_id", "m0"))),
@@ -421,12 +653,16 @@ def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, b
     obs_list: List[np.ndarray] = []
     act_list: List[np.ndarray] = []
     mode_list: List[int] = []
+    weight_list: List[float] = []
     seen_nonces_by_match: Dict[str, str] = {}
     for key in sorted(grouped.keys()):
         recs = sorted(grouped[key], key=lambda r: (int(r.get("tick", 0)), int(r.get("input_seq", 0))))
         _validate_episode_stream(key, recs, seen_nonces_by_match, require_human_proof=(all_human and not any_synthetic))
         ep_mid = int(recs[0].get("mode_id", 0))
         mid = ep_mid if (0 <= ep_mid < KRBOT2_NUM_MODES) else 0
+        match_id, _, player_id = key
+        tier = tier_map.get(f"{match_id}:{player_id}", "")
+        ep_weight = float(tier_weights.get(tier, default_weight)) if tier else float(default_weight)
         air_t = 0.0
         ground_t = 0.0
         bhop_chain = 0.0
@@ -444,26 +680,56 @@ def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, b
                 air_t += dt
             if r.get("jump_event") is not None:
                 bhop_chain = min(20.0, bhop_chain + 1.0)
-            strafe_phase += dt * 4.0
+            strafe_phase = (strafe_phase + dt * STRAFE_PHASE_RATE) % (2.0 * math.pi)
 
             p3 = r.get("pos", [0.0, 0.0, 0.0])
             v3 = r.get("vel", [0.0, 0.0, 0.0])
+            # The geometry-aware feature block written by
+            # python/enrich_shard_features.py. Without it the policy trains on
+            # obs[17]=0 (no enemy), obs[25]=0 (no LOS) and obs[29..36]=1.0 (open
+            # sky), which is train/serve skew against the served features.
+            fb = r.get("features") or {}
+            perceived = bool(fb.get("has_enemy", 0.0)) and bool(fb.get("enemy_los", 0.0))
+            r8_vals = tuple(float(v) for v in fb.get("rays_8", (1.0,) * 8))
+            arc_clr = float(fb.get("arc_clearance", min(r8_vals[0], r8_vals[1], r8_vals[7])))
             o = build_feature_vector(
                 self_pos=(float(p3[0]), float(p3[1]), float(p3[2])),
                 self_vel=(float(v3[0]), float(v3[1]), float(v3[2])),
+                self_speed=float(fb.get("self_speed", 0.0)) or None,
                 on_ground=og,
                 crouching=float(r.get("crouch_val", 0.0)) > 0.5,
                 slide_timer=float(r.get("slide_timer", 0.0)),
                 can_slide=bool(r.get("can_slide", True)),
-                hp_ratio=float(r.get("hp", 100)) / 100.0,
+                hp_ratio=float(fb.get("hp_ratio", float(r.get("hp", 100)) / 100.0)),
+                ammo_ratio=float(fb.get("ammo_ratio", 1.0)),
+                reload_active=bool(fb.get("reload_active", False)),
                 yaw=float(r.get("yaw", 0.0)),
                 pitch=float(r.get("pitch", 0.0)),
+                has_enemy=perceived,
+                enemy_rel_pos=tuple(float(v) for v in fb.get("enemy_rel_pos", (0.0, 0.0, 0.0))) if perceived else (0.0, 0.0, 0.0),
+                enemy_rel_vel=tuple(float(v) for v in fb.get("enemy_rel_vel", (0.0, 0.0, 0.0))) if perceived else (0.0, 0.0, 0.0),
+                enemy_dist=float(fb.get("enemy_dist", 100.0)) if perceived else 100.0,
+                enemy_los=perceived,
+                enemy_yaw_err=float(fb.get("enemy_yaw_err", 0.0)) if perceived else 0.0,
+                enemy_pitch_err=float(fb.get("enemy_pitch_err", 0.0)) if perceived else 0.0,
+                enemy_hp_ratio=float(fb.get("enemy_hp_ratio", 1.0)) if perceived else 1.0,
+                rays_8=r8_vals,
+                weapon_class=float(fb.get("weapon_class", 0.0)),
+                weapon_range=float(fb.get("weapon_range", 100.0)),
                 bhop_chain=bhop_chain,
+                arc_clearance=arc_clr,
+                threat_yaw_err=float(fb.get("threat_yaw_err", 0.0)),
+                goal_dist=float(fb.get("goal_dist", 0.0)),
+                goal_yaw_err=float(fb.get("goal_yaw_err", 0.0)),
+                stuck_ratio=float(fb.get("stuck_ratio", 0.0)),
+                behavior_code=float(fb.get("behavior_code", 0.0)),
                 air_time=float(r.get("air_time", air_t)),
                 strafe_phase=strafe_phase,
             )
             obs_list.append(o)
             mode_list.append(mid)
+            src_mult = float((source_weights or {}).get(str(r.get("source", "")), 1.0))
+            weight_list.append(ep_weight * src_mult)
 
             mask = int(r.get("input_mask", 0))
             mz, mx = axes_from_input_mask(mask)
@@ -487,9 +753,15 @@ def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, b
     obs_mat = np.stack(obs_list, axis=0)
     act_mat = np.stack(act_list, axis=0)
     mode_arr = np.array(mode_list, dtype=np.int64)
+    weight_arr = np.array(weight_list, dtype=np.float32)
     if not (np.all(np.isfinite(obs_mat)) and np.all(np.isfinite(act_mat))):
         raise ValueError(f"Dataset {path} contains non-finite values")
-    return obs_mat, act_mat, mode_arr, any_synthetic, (all_human and not any_synthetic)
+    return obs_mat, act_mat, mode_arr, weight_arr, any_synthetic, (all_human and not any_synthetic)
+
+
+def _load_jsonl(path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, bool, bool]:
+    obs, act, mode_arr, _, is_syn, is_hum = _load_jsonl_weighted(path, {}, {}, 1.0)
+    return obs, act, mode_arr, is_syn, is_hum
 
 
 class KrBotPolicyNet(nn.Module):
@@ -500,9 +772,13 @@ class KrBotPolicyNet(nn.Module):
         self.fc1 = nn.Linear(OBS_DIM, HIDDEN_1)
         self.fc2 = nn.Linear(HIDDEN_1, HIDDEN_2)
         self.fc3 = nn.Linear(HIDDEN_2, ACT_DIM)
-        # Training-only PPO heads (never exported to policy_weights.json)
+        # Training-only PPO & auxiliary heads (never exported to .krbot or policy_weights.json)
         self.value_head = nn.Linear(HIDDEN_2, 1)
         self.log_std = nn.Parameter(torch.full((len(CONT_ACTION_IDXS),), -1.6, dtype=torch.float32))
+        self.aux_enemy_los_head = nn.Linear(HIDDEN_2, 1)
+        self.aux_enemy_dist_head = nn.Linear(HIDDEN_2, 1)
+        self.aux_enemy_aim_head = nn.Linear(HIDDEN_2, 2)
+        self.aux_self_kinematics_head = nn.Linear(HIDDEN_2, 2)
 
     def actor_forward(self, x: torch.Tensor) -> torch.Tensor:
         h = F.relu(self.fc1(x))
@@ -516,8 +792,51 @@ class KrBotPolicyNet(nn.Module):
         val = self.value_head(h).squeeze(-1)
         return raw, val
 
+    def forward_with_aux(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, torch.Tensor]]:
+        h = F.relu(self.fc1(x))
+        h = F.relu(self.fc2(h))
+        raw = self.fc3(h)
+        val = self.value_head(h).squeeze(-1)
+        aux = {
+            "enemy_los": self.aux_enemy_los_head(h).squeeze(-1),
+            "enemy_dist": self.aux_enemy_dist_head(h).squeeze(-1),
+            "enemy_aim": self.aux_enemy_aim_head(h),
+            "self_kinematics": self.aux_self_kinematics_head(h),
+        }
+        return raw, val, aux
+
     def actor_param_count(self) -> int:
         return sum(p.numel() for m in (self.fc1, self.fc2, self.fc3) for p in m.parameters())
+
+    def warm_start_from_krbot1_binary(self, path: Path) -> None:
+        """Load a canonical KRBOT1 binary into this KRBOT1 net (same shapes).
+
+        Used by the continuous training loop so every round starts from the
+        current champion instead of from random init. Training from scratch
+        loses the combat skill the champion already has, which is what the
+        first loop round showed (LandAcc 0.0% against the champion's 82.1%).
+        """
+        raw = path.read_bytes()
+        if len(raw) != 24 + CANONICAL_PARAM_COUNT * 4 or raw[:8] != b"KRBOT1\x00\x00":
+            raise ValueError(f"Invalid KRBOT1 binary for warm-start: {path}")
+        dims = struct.unpack("<4I", raw[8:24])
+        if dims != (OBS_DIM, HIDDEN_1, HIDDEN_2, ACT_DIM):
+            raise ValueError(f"KRBOT1 architecture mismatch: {dims}")
+        arr = np.frombuffer(raw[24:], dtype="<f4")
+        o = 0
+        w1 = arr[o : o + HIDDEN_1 * OBS_DIM].reshape(HIDDEN_1, OBS_DIM); o += HIDDEN_1 * OBS_DIM
+        b1 = arr[o : o + HIDDEN_1]; o += HIDDEN_1
+        w2 = arr[o : o + HIDDEN_2 * HIDDEN_1].reshape(HIDDEN_2, HIDDEN_1); o += HIDDEN_2 * HIDDEN_1
+        b2 = arr[o : o + HIDDEN_2]; o += HIDDEN_2
+        w3 = arr[o : o + ACT_DIM * HIDDEN_2].reshape(ACT_DIM, HIDDEN_2); o += ACT_DIM * HIDDEN_2
+        b3 = arr[o : o + ACT_DIM]; o += ACT_DIM
+        with torch.no_grad():
+            self.fc1.weight.copy_(torch.tensor(w1, dtype=torch.float32))
+            self.fc1.bias.copy_(torch.tensor(b1, dtype=torch.float32))
+            self.fc2.weight.copy_(torch.tensor(w2, dtype=torch.float32))
+            self.fc2.bias.copy_(torch.tensor(b2, dtype=torch.float32))
+            self.fc3.weight.copy_(torch.tensor(w3, dtype=torch.float32))
+            self.fc3.bias.copy_(torch.tensor(b3, dtype=torch.float32))
 
     def total_param_count(self) -> int:
         return sum(p.numel() for p in self.parameters())
@@ -550,8 +869,13 @@ class KrBot2PolicyNet(nn.Module):
         self.fc1 = nn.Linear(KRBOT2_INPUT_DIM, HIDDEN_1)
         self.fc2 = nn.Linear(HIDDEN_1, HIDDEN_2)
         self.fc3 = nn.Linear(HIDDEN_2, ACT_DIM)
+        # Training-only PPO & auxiliary heads (never exported; actor stays exact 18,814 params)
         self.value_head = nn.Linear(HIDDEN_2, 1)
         self.log_std = nn.Parameter(torch.full((len(CONT_ACTION_IDXS),), -1.6, dtype=torch.float32))
+        self.aux_enemy_los_head = nn.Linear(HIDDEN_2, 1)
+        self.aux_enemy_dist_head = nn.Linear(HIDDEN_2, 1)
+        self.aux_enemy_aim_head = nn.Linear(HIDDEN_2, 2)
+        self.aux_self_kinematics_head = nn.Linear(HIDDEN_2, 2)
 
     def _concat_input(self, x: torch.Tensor, mode_ctx: Optional[torch.Tensor] = None, mode_id: Optional[torch.Tensor] = None) -> torch.Tensor:
         bsz = x.shape[0]
@@ -580,6 +904,22 @@ class KrBot2PolicyNet(nn.Module):
         raw = self.fc3(h)
         val = self.value_head(h).squeeze(-1)
         return raw, val
+
+    def forward_with_aux(
+        self, x: torch.Tensor, mode_ctx: Optional[torch.Tensor] = None, mode_id: Optional[torch.Tensor] = None
+    ) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, torch.Tensor]]:
+        inp = self._concat_input(x, mode_ctx, mode_id)
+        h = F.relu(self.fc1(inp))
+        h = F.relu(self.fc2(h))
+        raw = self.fc3(h)
+        val = self.value_head(h).squeeze(-1)
+        aux = {
+            "enemy_los": self.aux_enemy_los_head(h).squeeze(-1),
+            "enemy_dist": self.aux_enemy_dist_head(h).squeeze(-1),
+            "enemy_aim": self.aux_enemy_aim_head(h),
+            "self_kinematics": self.aux_self_kinematics_head(h),
+        }
+        return raw, val, aux
 
     def actor_param_count(self) -> int:
         return sum(p.numel() for m in (self.mode_embed, self.fc1, self.fc2, self.fc3) for p in m.parameters())
@@ -663,6 +1003,41 @@ def _forward_policy(
     return model(x)
 
 
+def _forward_policy_with_aux(
+    model: nn.Module,
+    x: torch.Tensor,
+    mode_ctx: Optional[torch.Tensor] = None,
+    mode_id: Optional[torch.Tensor] = None,
+) -> Tuple[torch.Tensor, torch.Tensor, Dict[str, torch.Tensor]]:
+    if isinstance(model, KrBot2PolicyNet):
+        return model.forward_with_aux(x, mode_ctx=mode_ctx, mode_id=mode_id)
+    return model.forward_with_aux(x)
+
+
+def aux_loss_fn(
+    aux_preds: Dict[str, torch.Tensor],
+    obs_batch: torch.Tensor,
+    sample_weights: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Self-supervised auxiliary representation loss over the 4 training-only heads."""
+    los_tgt = (obs_batch[:, 25] > 0.5).to(dtype=aux_preds["enemy_los"].dtype)
+    dist_tgt = obs_batch[:, 24].to(dtype=aux_preds["enemy_dist"].dtype)
+    aim_tgt = obs_batch[:, 26:28].to(dtype=aux_preds["enemy_aim"].dtype)
+    kin_tgt = torch.stack([obs_batch[:, 6], obs_batch[:, 12]], dim=-1).to(
+        dtype=aux_preds["self_kinematics"].dtype
+    )
+
+    l_los = F.binary_cross_entropy_with_logits(aux_preds["enemy_los"], los_tgt, reduction="none")
+    l_dist = F.smooth_l1_loss(aux_preds["enemy_dist"], dist_tgt, reduction="none")
+    l_aim = F.smooth_l1_loss(aux_preds["enemy_aim"], aim_tgt, reduction="none").mean(dim=-1) * los_tgt
+    l_kin = F.smooth_l1_loss(aux_preds["self_kinematics"], kin_tgt, reduction="none").mean(dim=-1)
+    per_sample = l_los + l_dist + l_aim + l_kin
+    if sample_weights is not None:
+        w = sample_weights.to(dtype=per_sample.dtype, device=per_sample.device)
+        return (per_sample * w).sum() / w.sum().clamp_min(1e-6)
+    return per_sample.mean()
+
+
 def policy_kl_divergence(
     model: nn.Module,
     anchor: nn.Module,
@@ -740,6 +1115,9 @@ class BhopSimEnv:
     max_ammo: int = 30
     reload_timer: float = 0.0
     fire_cooldown: float = 0.0
+    enemy_fire_cooldown: float = 0.0
+    last_damaged_from: Optional[np.ndarray] = None
+    damage_memory_s: float = 0.0
     tick: int = 0
 
     def _spawn_enemy(self, rng: random.Random) -> None:
@@ -779,6 +1157,9 @@ class BhopSimEnv:
         self.ammo = self.max_ammo
         self.reload_timer = 0.0
         self.fire_cooldown = 0.0
+        self.enemy_fire_cooldown = 0.25
+        self.last_damaged_from = None
+        self.damage_memory_s = 0.0
         self._spawn_enemy(rng)
         self.tick = 0
         return self._obs()
@@ -799,6 +1180,23 @@ class BhopSimEnv:
         goal_yaw_err = wrap_pi(target_yaw - self.yaw)
         rel, edist, eyaw_err, epitch_err = self._enemy_errors()
         enemy_los = edist <= 180.0
+        perceived = bool(enemy_los)
+        threat_yaw_err = 0.0
+        if self.last_damaged_from is not None and self.damage_memory_s > 0.0:
+            tdx = float(self.last_damaged_from[0] - self.pos[0])
+            tdz = float(self.last_damaged_from[2] - self.pos[2])
+            if math.hypot(tdx, tdz) > 1e-5:
+                threat_yaw_err = wrap_pi(math.atan2(-tdx, -tdz) - self.yaw)
+        ammo_ratio = self.ammo / float(self.max_ammo)
+        hp_ratio = self.self_hp / 100.0
+        if ammo_ratio <= 0.0 or self.reload_timer > 0.0 or (ammo_ratio <= 0.25 and not perceived):
+            behavior_code = 0.85
+        elif hp_ratio <= 0.35:
+            behavior_code = 1.0
+        elif perceived:
+            behavior_code = 0.5
+        else:
+            behavior_code = 0.0
         return build_feature_vector(
             self_pos=(float(self.pos[0]), float(self.pos[1]), float(self.pos[2])),
             self_vel=(float(self.vel[0]), float(self.vel[1]), float(self.vel[2])),
@@ -806,22 +1204,24 @@ class BhopSimEnv:
             crouching=self.crouching,
             slide_timer=self.slide_timer,
             can_slide=self.can_slide,
-            ammo_ratio=self.ammo / float(self.max_ammo),
-            hp_ratio=self.self_hp / 100.0,
+            ammo_ratio=ammo_ratio,
+            hp_ratio=hp_ratio,
             reload_active=self.reload_timer > 0.0,
             yaw=self.yaw,
             pitch=self.pitch,
-            has_enemy=True,
-            enemy_rel_pos=(float(rel[0]), float(rel[1]), float(rel[2])),
-            enemy_rel_vel=(float(self.enemy_vel[0]), float(self.enemy_vel[1]), float(self.enemy_vel[2])),
-            enemy_dist=edist,
-            enemy_los=enemy_los,
-            enemy_yaw_err=eyaw_err,
-            enemy_pitch_err=epitch_err,
-            enemy_hp_ratio=self.enemy_hp / 100.0,
+            has_enemy=perceived,
+            enemy_rel_pos=(float(rel[0]), float(rel[1]), float(rel[2])) if perceived else (0.0, 0.0, 0.0),
+            enemy_rel_vel=(float(self.enemy_vel[0] - self.vel[0]), float(self.enemy_vel[1] - self.vel[1]), float(self.enemy_vel[2] - self.vel[2])) if perceived else (0.0, 0.0, 0.0),
+            enemy_dist=edist if perceived else 100.0,
+            enemy_los=perceived,
+            enemy_yaw_err=eyaw_err if perceived else 0.0,
+            enemy_pitch_err=epitch_err if perceived else 0.0,
+            enemy_hp_ratio=(self.enemy_hp / 100.0) if perceived else 1.0,
             bhop_chain=self.bhop_chain,
+            threat_yaw_err=threat_yaw_err,
             goal_dist=gdist,
             goal_yaw_err=goal_yaw_err,
+            behavior_code=behavior_code,
             air_time=self.air_time,
             strafe_phase=self.strafe_phase,
         )
@@ -941,6 +1341,7 @@ class BhopSimEnv:
         _, edist, eyaw_err, epitch_err = self._enemy_errors()
         enemy_los = edist <= 180.0
         combat_reward = 0.0
+        step_rng = rng if rng is not None else random.Random(self.tick + 7)
         if enemy_los:
             combat_reward += 0.15 * max(0.0, math.cos(eyaw_err)) * max(0.0, math.cos(epitch_err))
         if reload_req and self.ammo == 0 and self.reload_timer <= 0.0:
@@ -954,16 +1355,36 @@ class BhopSimEnv:
                 combat_reward += 0.80
                 if self.enemy_hp <= 0.0:
                     combat_reward += 2.50
-                    self._spawn_enemy(rng if rng is not None else random.Random(self.tick + 7))
-            elif (not enemy_los) or abs(eyaw_err) > 0.14 or abs(epitch_err) > 0.14:
-                combat_reward -= 0.16
+                    self._spawn_enemy(step_rng)
 
-        self.strafe_phase += self.dt * 4.0
+        # Enemy return-fire: applies damage to self.self_hp so the agent must dodge and finish fights.
+        self.enemy_fire_cooldown = max(0.0, self.enemy_fire_cooldown - self.dt)
+        if self.damage_memory_s > 0.0:
+            self.damage_memory_s = max(0.0, self.damage_memory_s - self.dt)
+            if self.damage_memory_s <= 0.0:
+                self.last_damaged_from = None
+        damage_taken = 0.0
+        died = False
+        if enemy_los and self.enemy_hp > 0.0 and self.enemy_fire_cooldown <= 0.0:
+            self.enemy_fire_cooldown = 0.25
+            hit_prob = max(0.12, min(0.50, 0.45 - 0.0015 * h_spd - 0.001 * edist))
+            if step_rng.random() < hit_prob:
+                damage_taken = 12.0
+                self.self_hp = max(0.0, self.self_hp - damage_taken)
+                self.last_damaged_from = self.enemy_pos.copy()
+                self.damage_memory_s = 2.5
+                combat_reward -= 0.25
+                if self.self_hp <= 0.0:
+                    died = True
+                    combat_reward -= 2.0
+                    self.self_hp = 100.0
+
+        self.strafe_phase = (self.strafe_phase + self.dt * STRAFE_PHASE_RATE) % (2.0 * math.pi)
         self.tick += 1
         obs = self._obs()
 
         # Movement + authoritative imperfection-aligned jump reward + combat reward
-        reward = 0.01 * h_spd - 0.05 * abs(dyaw) - 0.05 * abs(dpitch) + combat_reward
+        reward = 0.01 * h_spd + combat_reward
         if jumped_now and was_on_ground:
             reward += 0.10 if hop_imperfect > 0.5 else 0.50
         return obs, float(reward), {
@@ -971,6 +1392,9 @@ class BhopSimEnv:
             "jumped": 1.0 if jumped_now else 0.0,
             "jump_timing_error": timing_err,
             "hop_imperfect": hop_imperfect,
+            "damage_taken": damage_taken,
+            "self_hp": self.self_hp,
+            "died": 1.0 if died else 0.0,
         }
 
 
@@ -1076,8 +1500,8 @@ def export_krbot1_json(
                 "in_dim": int(lin.in_features),
                 "out_dim": int(lin.out_features),
                 "activation": act_name,
-                "weight": [[float(v) for v in row] for row in w],
-                "bias": [float(v) for v in b],
+                "weight": w.tolist(),
+                "bias": b.tolist(),
             }
         )
 
@@ -1122,8 +1546,8 @@ def export_krbot2_json(
                 "in_dim": int(lin.in_features),
                 "out_dim": int(lin.out_features),
                 "activation": act_name,
-                "weight": [[float(v) for v in row] for row in w],
-                "bias": [float(v) for v in b],
+                "weight": w.tolist(),
+                "bias": b.tolist(),
             }
         )
 
@@ -1140,7 +1564,7 @@ def export_krbot2_json(
         "act_dim": ACT_DIM,
         "features": FEATURE_NAMES,
         "mode_features": MODE_FEATURE_NAMES,
-        "mode_embed": [[float(v) for v in row] for row in emb],
+        "mode_embed": emb.tolist(),
         "layers": layers_json,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1229,6 +1653,7 @@ def save_checkpoint(
     bc_done: int,
     refine_done: int,
     best_loss: float,
+    ema_model: Optional[nn.Module] = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".pt.tmp")
@@ -1236,6 +1661,7 @@ def save_checkpoint(
         {
             "model_state": model.state_dict(),
             "anchor_state": anchor.state_dict() if anchor is not None else None,
+            "ema_state": ema_model.state_dict() if ema_model is not None else None,
             "optimizer_state": optimizer.state_dict(),
             "scaler_state": scaler.state_dict() if scaler is not None else None,
             "stage": stage,
@@ -1269,12 +1695,86 @@ def append_metrics_row(csv_path: Path, row: Dict[str, Any]) -> None:
         w.writerow(out)
 
 
-def bc_loss_fn(model: KrBotPolicyNet, raw: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+_MASK_CACHE: Dict[Tuple[torch.dtype, torch.device], Tuple[torch.Tensor, torch.Tensor]] = {}
+_LOSS_COL_CACHE: Dict[torch.device, Tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _make_adamw(
+    params: Any,
+    lr: float,
+    device: torch.device,
+    weight_decay: float = 1e-4,
+) -> torch.optim.AdamW:
+    kwargs: Dict[str, Any] = {"lr": lr, "weight_decay": weight_decay}
+    if device.type == "cuda" and "fused" in inspect.signature(torch.optim.AdamW).parameters:
+        kwargs["fused"] = True
+    try:
+        return torch.optim.AdamW(params, **kwargs)
+    except (RuntimeError, TypeError):
+        kwargs.pop("fused", None)
+        return torch.optim.AdamW(params, **kwargs)
+
+
+@torch.no_grad()
+def _update_ema(ema_model: Optional[nn.Module], model: nn.Module, decay: float) -> None:
+    if ema_model is None or decay <= 0.0:
+        return
+    one_minus = 1.0 - decay
+    for ep, mp in zip(ema_model.parameters(), model.parameters()):
+        ep.mul_(decay).add_(mp.detach(), alpha=one_minus)
+    for eb, mb in zip(ema_model.buffers(), model.buffers()):
+        eb.copy_(mb)
+
+
+def bc_loss_fn(
+    model: nn.Module,
+    raw: torch.Tensor,
+    target: torch.Tensor,
+    sample_weights: Optional[torch.Tensor] = None,
+    movement_only_mask: Optional[torch.Tensor] = None,
+    fire_pos_weight: float = 1.0,
+    aim_loss_weight: float = 1.0,
+) -> torch.Tensor:
     b_logits, c_means, res = model.decode_heads(raw)
-    loss_bin = F.binary_cross_entropy_with_logits(b_logits, target[:, BINARY_ACTION_IDXS])
-    loss_cont = F.smooth_l1_loss(c_means, target[:, CONT_ACTION_IDXS])
-    loss_res = F.mse_loss(res, torch.zeros_like(res))
-    return loss_bin + 2.0 * loss_cont + 0.1 * loss_res
+    b_tgt = target[:, BINARY_ACTION_IDXS]
+    bin_elem = F.binary_cross_entropy_with_logits(b_logits, b_tgt, reduction="none")
+    if fire_pos_weight > 1.0 or aim_loss_weight > 1.0:
+        if bin_elem.device not in _LOSS_COL_CACHE:
+            _LOSS_COL_CACHE[bin_elem.device] = (
+                torch.tensor([False, False, True, False], device=bin_elem.device),
+                torch.tensor([False, False, True, True, False], device=bin_elem.device),
+            )
+        fire_col_mask, aim_col_mask = _LOSS_COL_CACHE[bin_elem.device]
+    if fire_pos_weight > 1.0:
+        # Column 2 of BINARY_ACTION_IDXS [2, 3, 4, 7] is fire (action index 4).
+        fire_boost = 1.0 + (fire_pos_weight - 1.0) * b_tgt[:, 2]
+        bin_elem = torch.where(fire_col_mask, bin_elem * fire_boost.unsqueeze(-1), bin_elem)
+    cont_elem = F.smooth_l1_loss(c_means, target[:, CONT_ACTION_IDXS], reduction="none")
+    if aim_loss_weight > 1.0:
+        # Columns 2, 3 of CONT_ACTION_IDXS [0, 1, 5, 6, 8] are aim_dyaw, aim_dpitch.
+        cont_elem = torch.where(aim_col_mask, cont_elem * aim_loss_weight, cont_elem)
+    if movement_only_mask is not None:
+        m = movement_only_mask.to(dtype=bin_elem.dtype, device=bin_elem.device).unsqueeze(-1)
+        ck = (bin_elem.dtype, bin_elem.device)
+        if ck not in _MASK_CACHE:
+            _MASK_CACHE[ck] = (
+                torch.tensor(MOVEMENT_BIN_MASK, dtype=bin_elem.dtype, device=bin_elem.device).unsqueeze(0),
+                torch.tensor(MOVEMENT_CONT_MASK, dtype=cont_elem.dtype, device=cont_elem.device).unsqueeze(0),
+            )
+        b_mask, c_mask = _MASK_CACHE[ck]
+        eff_b = 1.0 - m * (1.0 - b_mask)
+        eff_c = 1.0 - m * (1.0 - c_mask)
+        loss_bin = (bin_elem * eff_b).sum(dim=-1) / eff_b.sum(dim=-1).clamp_min(1e-6)
+        loss_cont = (cont_elem * eff_c).sum(dim=-1) / eff_c.sum(dim=-1).clamp_min(1e-6)
+    else:
+        loss_bin = bin_elem.mean(dim=-1)
+        loss_cont = cont_elem.mean(dim=-1)
+    loss_res = F.mse_loss(res, torch.zeros_like(res), reduction="none").mean(dim=-1)
+    per_sample = loss_bin + 2.0 * loss_cont + 0.1 * loss_res
+    if sample_weights is not None:
+        w = sample_weights.to(dtype=per_sample.dtype, device=per_sample.device)
+        return (per_sample * w).sum() / w.sum().clamp_min(1e-6)
+    return per_sample.mean()
 
 
 def run_ppo_epoch(
@@ -1346,7 +1846,7 @@ def run_ppo_epoch(
                 logp_buf.append(float(logp.item()))
                 rew_buf.append(rew)
                 val_buf.append(float(val.item()))
-                terminated_buf.append(False)
+                terminated_buf.append(bool(info.get("died", 0.0) > 0.5))
                 truncated_buf.append(is_trunc)
                 trunc_val_buf.append(trunc_v)
                 obs = nxt
@@ -1440,6 +1940,7 @@ def run_dagger_epoch(
     horizon: int,
     seed: int,
     mode_id: int = 0,
+    amp_dtype: torch.dtype = torch.float16,
 ) -> Tuple[float, float]:
     rng = random.Random(seed)
     env = BhopSimEnv()
@@ -1473,7 +1974,7 @@ def run_dagger_epoch(
 
     model.train()
     optimizer.zero_grad(set_to_none=True)
-    with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
         raw, _ = _forward_policy(model, x_t, mode_id=mid_all)
         loss = bc_loss_fn(model, raw, ref_tgt)
         kl = policy_kl_divergence(model, anchor, x_t, mode_id=mid_all)
@@ -1492,7 +1993,80 @@ def run_dagger_epoch(
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="KrunkBots KRBOT1 (48-128-64-14) trainer")
-    p.add_argument("--dataset", type=Path, required=True, help="Input .npz, .jsonl, or .jsonl.gz")
+    p.add_argument("--dataset", type=Path, required=True, help="Input .npz, .krdemo, .jsonl, or .jsonl.gz")
+    p.add_argument(
+        "--aux-dataset",
+        type=Path,
+        action="append",
+        default=[],
+        help="Optional auxiliary dataset(s) (.krdemo/.jsonl/.npz) mixed into BC with --aux-weight",
+    )
+    p.add_argument(
+        "--extra-dataset",
+        type=Path,
+        action="append",
+        default=[],
+        help="Optional extra full-weight combat dataset(s) (.krdemo/.jsonl/.npz) appended to primary dataset",
+    )
+    p.add_argument(
+        "--max-vram-gb",
+        type=float,
+        default=2.5,
+        help="Strict CUDA VRAM cap in GB (default 2.5 GB so desktop never stutters or OOMs)",
+    )
+    p.add_argument("--aux-weight", type=float, default=1.0, help="Per-sample weight multiplier for --aux-dataset rows")
+    p.add_argument(
+        "--aux-movement-only",
+        action="store_true",
+        help="Apply --aux-dataset supervision only to movement/rhythm heads (move_z, move_x, jump, crouch, strafe_bias), preserving combat aim/fire heads from primary dataset",
+    )
+    p.add_argument(
+        "--skill-profiles",
+        type=Path,
+        default=None,
+        help="Optional player_skill_profiles.json for per-player skill-tier sample weighting",
+    )
+    p.add_argument(
+        "--tier-weights",
+        type=str,
+        default="S:2.0,A:1.5,B:1.0,C:0.5,D:0.25",
+        help="Comma-separated tier:weight map used with --skill-profiles",
+    )
+    p.add_argument(
+        "--source-weights",
+        type=str,
+        default="",
+        help="Optional comma-separated source:weight multipliers for JSONL rows (e.g. cs2_demo:0.15,krunker_ws_self:1.0)",
+    )
+    p.add_argument(
+        "--combat-los-weight",
+        type=float,
+        default=1.0,
+        help="Extra per-sample weight multiplier for frames with enemy_los > 0.5",
+    )
+    p.add_argument(
+        "--fire-pos-weight",
+        type=float,
+        default=1.0,
+        help="Positive-class BCE multiplier for the fire head (act[4] == 1) to calibrate shot volume",
+    )
+    p.add_argument(
+        "--aim-loss-weight",
+        type=float,
+        default=1.0,
+        help="Loss multiplier for aim_dyaw/aim_dpitch continuous heads",
+    )
+    p.add_argument(
+        "--aux-head-weight",
+        type=float,
+        default=0.1,
+        help="Loss weight for the 4 training-only auxiliary heads (0 disables; never exported to .krbot)",
+    )
+    p.add_argument(
+        "--cosine-lr",
+        action="store_true",
+        help="Decay BC learning rate with CosineAnnealingLR (eta_min = 0.1 * lr)",
+    )
     p.add_argument("--reference", type=Path, default=None, help="Optional REAL human reference .npz/.jsonl for authenticity distance")
     p.add_argument("--output-dir", type=Path, required=True, help="Output directory (under /home/dev/.cache/krunkbots or Drive)")
     p.add_argument("--batch-size", type=int, default=256)
@@ -1502,6 +2076,19 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--refine-episodes", type=int, default=6)
     p.add_argument("--refine-horizon", type=int, default=90)
     p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument(
+        "--bc-anchor-coef",
+        type=float,
+        default=0.0,
+        help="KL anchor coefficient against the warm-start champion during BC. "
+        "0 disables the anchor.",
+    )
+    p.add_argument(
+        "--export-every-epoch",
+        action="store_true",
+        help="Export policy_weights_epochNN.json after every BC epoch so the "
+        "caller can evaluate each epoch and keep the best one.",
+    )
     p.add_argument("--refine-lr", type=float, default=3e-4)
     p.add_argument("--arch", choices=["krbot1", "krbot2"], default="krbot1", help="Policy architecture: krbot1 (default) or krbot2")
     p.add_argument("--warm-start-krbot1", type=Path, default=None, help="Optional KRBOT1 .krbot or .json path to warm-start krbot2")
@@ -1515,6 +2102,18 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto")
     p.add_argument("--resume", type=str, default="none", help="'auto', 'none', or path to .pt checkpoint")
     p.add_argument("--time-budget-sec", type=float, default=0.0, help="Graceful stop budget in seconds (0 = unlimited)")
+    p.add_argument(
+        "--eval-every",
+        type=int,
+        default=1,
+        help="Run BhopSimEnv evaluate_policy every N BC epochs (1 = every epoch, 0 = final BC epoch only)",
+    )
+    p.add_argument(
+        "--ema-decay",
+        type=float,
+        default=0.0,
+        help="Optional EMA shadow weight decay used for export (0.0 = disabled, e.g. 0.995)",
+    )
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
 
@@ -1528,8 +2127,29 @@ def main() -> int:
     torch.manual_seed(args.seed)
 
     device = torch.device("cuda" if (args.device == "auto" and torch.cuda.is_available()) else ("cuda" if args.device == "cuda" else "cpu"))
+    if device.type == "cuda" and args.max_vram_gb > 0.0:
+        try:
+            props = torch.cuda.get_device_properties(device)
+            total_gb = float(props.total_memory) / float(1024 ** 3)
+            frac = max(0.05, min(0.95, float(args.max_vram_gb) / max(0.1, total_gb)))
+            torch.cuda.set_per_process_memory_fraction(frac, device=device)
+            print(f"[cuda] capped VRAM to {args.max_vram_gb:.2f} GB ({frac*100:.1f}% of {total_gb:.2f} GB on {props.name})", flush=True)
+        except Exception as exc:
+            print(f"[warn] could not set CUDA memory fraction: {exc}", flush=True)
+    if device.type == "cpu":
+        # Cap intra-op CPU threads to avoid OpenMP futex contention on small 48-128-64-14 matmuls.
+        torch.set_num_threads(min(4, os.cpu_count() or 1))
     use_amp = bool(args.amp and device.type == "cuda")
-    scaler = torch.amp.GradScaler("cuda") if use_amp else None
+    amp_dtype = (
+        torch.bfloat16
+        if (use_amp and torch.cuda.is_bf16_supported())
+        else torch.float16
+    )
+    scaler = torch.amp.GradScaler("cuda") if (use_amp and amp_dtype == torch.float16) else None
+
+    if not (0.0 <= args.ema_decay < 1.0):
+        print(f"[error] --ema-decay must be in [0.0, 1.0), got {args.ema_decay}", file=sys.stderr)
+        return 1
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_latest = args.output_dir / "checkpoint_latest.pt"
@@ -1541,12 +2161,81 @@ def main() -> int:
         print(f"[error] --mode-id must be in 0..{KRBOT2_NUM_MODES - 1}, got {args.mode_id}", file=sys.stderr)
         return 1
 
+    tier_map = load_skill_tier_map(args.skill_profiles)
+    tier_weights = parse_tier_weights(args.tier_weights) if tier_map else {}
+    source_weights = parse_source_weights(args.source_weights)
     try:
-        obs, act, ds_mode_ids, is_synthetic, is_real_human = load_dataset_with_modes(args.dataset)
+        obs, act, ds_mode_ids, sample_weights, is_synthetic, is_real_human = load_dataset_weighted(
+            args.dataset,
+            tier_map=tier_map,
+            tier_weights=tier_weights,
+            combat_los_weight=args.combat_los_weight,
+            default_weight=1.0,
+            source_weights=source_weights,
+        )
     except ValueError as exc:
         print(f"[error] {exc}", file=sys.stderr)
         return 1
     dataset_sha256 = sha256_file(args.dataset)
+    extra_rows_total = 0
+    for extra_path in args.extra_dataset or []:
+        if not extra_path.is_file():
+            print(f"[warn] --extra-dataset missing, skipping: {extra_path}", flush=True)
+            continue
+        try:
+            e_obs, e_act, e_modes, e_w, _, _ = load_dataset_weighted(
+                extra_path,
+                tier_map=tier_map if extra_path.suffix in (".jsonl", ".gz") else None,
+                tier_weights=tier_weights if extra_path.suffix in (".jsonl", ".gz") else None,
+                combat_los_weight=args.combat_los_weight,
+                default_weight=1.0,
+            )
+            if len(e_obs) > 0:
+                obs = np.concatenate([obs, e_obs], axis=0)
+                act = np.concatenate([act, e_act], axis=0)
+                ds_mode_ids = np.concatenate([ds_mode_ids, e_modes], axis=0)
+                sample_weights = np.concatenate([sample_weights, e_w], axis=0)
+                extra_rows_total += len(e_obs)
+                print(f"[extra] appended {extra_path.name} rows={len(e_obs)} full_weight=True", flush=True)
+        except ValueError as exc:
+            print(f"[warn] --extra-dataset unusable ({extra_path}): {exc}", flush=True)
+    movement_only_flags = np.zeros(len(obs), dtype=np.float32)
+    aux_rows_total = 0
+    for aux_path in args.aux_dataset or []:
+        if not aux_path.is_file():
+            print(f"[warn] --aux-dataset missing, skipping: {aux_path}", flush=True)
+            continue
+        try:
+            a_obs, a_act, a_modes, a_w, _, _ = load_dataset_weighted(
+                aux_path,
+                tier_map=tier_map if aux_path.suffix in (".jsonl", ".gz") else None,
+                tier_weights=tier_weights if aux_path.suffix in (".jsonl", ".gz") else None,
+                combat_los_weight=1.0 if args.aux_movement_only else args.combat_los_weight,
+                default_weight=args.aux_weight,
+                source_weights=source_weights if aux_path.suffix in (".jsonl", ".gz") else None,
+            )
+            if args.aux_movement_only and len(a_obs) > 0:
+                # Filter out idle/AFK/spawn-wait frames so stationary human samples do not drag down TopSpd.
+                active_mask = (a_obs[:, 6] > (20.0 / float(SPEED_SCALE))) | (a_act[:, 2] > 0.5) | (a_obs[:, 25] > 0.5)
+                if int(active_mask.sum()) > 0:
+                    a_obs = a_obs[active_mask]
+                    a_act = a_act[active_mask]
+                    a_modes = a_modes[active_mask]
+                    a_w = a_w[active_mask]
+            obs = np.concatenate([obs, a_obs], axis=0)
+            act = np.concatenate([act, a_act], axis=0)
+            ds_mode_ids = np.concatenate([ds_mode_ids, a_modes], axis=0)
+            sample_weights = np.concatenate([sample_weights, a_w], axis=0)
+            a_mflag = np.full(len(a_obs), 1.0 if args.aux_movement_only else 0.0, dtype=np.float32)
+            movement_only_flags = np.concatenate([movement_only_flags, a_mflag], axis=0)
+            aux_rows_total += len(a_obs)
+            print(f"[aux] mixed {aux_path.name} rows={len(a_obs)} aux_weight={args.aux_weight} movement_only={args.aux_movement_only}", flush=True)
+        except ValueError as exc:
+            print(f"[warn] --aux-dataset unusable ({aux_path}): {exc}", flush=True)
+    if len(sample_weights) > 0:
+        mean_w = float(np.mean(sample_weights))
+        if mean_w > 0.0 and math.isfinite(mean_w):
+            sample_weights = (sample_weights / np.float32(mean_w)).astype(np.float32)
     if args.mode_id != 0 and int(np.all(ds_mode_ids == 0)):
         ds_mode_ids = np.full(len(obs), args.mode_id, dtype=np.int64)
 
@@ -1579,8 +2268,39 @@ def main() -> int:
         assert model.actor_param_count() == CANONICAL_PARAM_COUNT, (
             f"Expected {CANONICAL_PARAM_COUNT} actor params, got {model.actor_param_count()}"
         )
+        if args.warm_start_krbot1 is not None and args.arch == "krbot1":
+            model.warm_start_from_krbot1_binary(args.warm_start_krbot1)
+            print(f"[warm-start] loaded KRBOT1 binary {args.warm_start_krbot1} into KRBOT1", flush=True)
     anchor: Optional[nn.Module] = None
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    optimizer = _make_adamw(model.parameters(), lr=args.lr, device=device, weight_decay=1e-4)
+    ema_model: Optional[nn.Module] = None
+    if args.ema_decay > 0.0:
+        ema_model = (KrBot2PolicyNet() if args.arch == "krbot2" else KrBotPolicyNet()).to(device)
+        ema_model.load_state_dict(model.state_dict())
+        ema_model.eval()
+        for p_ in ema_model.parameters():
+            p_.requires_grad_(False)
+
+    # BC anchor: a frozen copy of the champion, used to keep a warm-start
+    # round from drifting into pure human imitation. Without it the BC
+    # target (human traces) pulls the policy away from the bot combat skill
+    # that actually wins games, and every round regresses.
+    bc_anchor: Optional[nn.Module] = None
+    if args.bc_anchor_coef > 0.0 and args.warm_start_krbot1 is not None:
+        bc_anchor = (KrBot2PolicyNet() if args.arch == "krbot2" else KrBotPolicyNet()).to(device)
+        if args.arch == "krbot2":
+            bc_anchor.load_state_dict(model.state_dict())
+        else:
+            try:
+                bc_anchor.warm_start_from_krbot1_binary(args.warm_start_krbot1)
+            except ValueError as exc:
+                print(f"[bc-anchor] warm start binary unusable ({exc}); anchoring disabled", flush=True)
+                bc_anchor = None
+        if bc_anchor is not None:
+            bc_anchor.eval()
+            for p_ in bc_anchor.parameters():
+                p_.requires_grad_(False)
+            print(f"[bc-anchor] anchored to champion, coef={args.bc_anchor_coef}", flush=True)
 
     bc_start = 1
     refine_start = 1
@@ -1595,13 +2315,18 @@ def main() -> int:
 
     if resume_path is not None and resume_path.exists():
         ckpt = torch.load(resume_path, map_location=device, weights_only=False)
-        model.load_state_dict(ckpt["model_state"])
+        model.load_state_dict(ckpt["model_state"], strict=False)
         if ckpt.get("anchor_state") is not None:
             anchor = (KrBot2PolicyNet() if args.arch == "krbot2" else KrBotPolicyNet()).to(device)
-            anchor.load_state_dict(ckpt["anchor_state"])
+            anchor.load_state_dict(ckpt["anchor_state"], strict=False)
             anchor.eval()
             for p in anchor.parameters():
                 p.requires_grad_(False)
+        if ema_model is not None:
+            if ckpt.get("ema_state") is not None:
+                ema_model.load_state_dict(ckpt["ema_state"], strict=False)
+            else:
+                ema_model.load_state_dict(model.state_dict())
         optimizer.load_state_dict(ckpt["optimizer_state"])
         if scaler is not None and ckpt.get("scaler_state") is not None:
             scaler.load_state_dict(ckpt["scaler_state"])
@@ -1632,15 +2357,26 @@ def main() -> int:
 
     print(
         f"[init] arch={args.arch} mode_id={args.mode_id} device={device} amp={use_amp} records={len(obs)} "
+        f"aux_rows={aux_rows_total} tier_profiles={len(tier_map)} combat_los_weight={args.combat_los_weight} "
         f"synthetic={is_synthetic} real_human={is_real_human} tier={dataset_tier} provenance={prov_tag} "
         f"actor_params={model.actor_param_count()} total_params={model.total_param_count()}",
         flush=True,
     )
 
-    loader = DataLoader(
-        TensorDataset(torch.from_numpy(obs), torch.from_numpy(act), torch.from_numpy(ds_mode_ids)),
-        batch_size=args.batch_size,
-        shuffle=True,
+    # Vectorized contiguous tensor slicing (avoids DataLoader Python per-sample overhead; ~3x faster).
+    t_obs = torch.from_numpy(obs).to(device)
+    t_act = torch.from_numpy(act).to(device)
+    t_mode = torch.from_numpy(ds_mode_ids).to(device)
+    t_w = torch.from_numpy(sample_weights).to(device)
+    t_mov = torch.from_numpy(movement_only_flags).to(device) if args.aux_movement_only else None
+    n_samples = t_obs.shape[0]
+    bs = max(1, int(args.batch_size))
+    bc_scheduler = (
+        torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=max(1, args.bc_epochs), eta_min=args.lr * 0.1
+        )
+        if args.cosine_lr
+        else None
     )
     bc_done = bc_start - 1
     refine_done = refine_start - 1
@@ -1652,15 +2388,43 @@ def main() -> int:
             print(f"[budget] reached {args.time_budget_sec}s before BC epoch {epoch}", flush=True)
             break
         model.train()
-        ep_losses: List[float] = []
-        for bx, ba, bm in loader:
-            bx = bx.to(device)
-            ba = ba.to(device)
-            bm = bm.to(device)
+        ep_loss_sum = torch.zeros((), dtype=torch.float32, device=device)
+        ep_steps = 0
+        perm = torch.randperm(n_samples, device=device)
+        for off in range(0, n_samples, bs):
+            idx = perm[off : off + bs]
+            bx = t_obs[idx]
+            ba = t_act[idx]
+            bm = t_mode[idx]
+            bw = t_w[idx]
+            bmov = t_mov[idx] if t_mov is not None else None
             optimizer.zero_grad(set_to_none=True)
-            with torch.amp.autocast(device_type="cuda", enabled=use_amp):
-                raw, _ = _forward_policy(model, bx, mode_id=bm)
-                loss = bc_loss_fn(model, raw, ba)
+            with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                if args.aux_head_weight > 0.0:
+                    raw, _, aux_preds = _forward_policy_with_aux(model, bx, mode_id=bm)
+                else:
+                    raw, _ = _forward_policy(model, bx, mode_id=bm)
+                    aux_preds = None
+                loss = bc_loss_fn(
+                    model,
+                    raw,
+                    ba,
+                    sample_weights=bw,
+                    movement_only_mask=bmov,
+                    fire_pos_weight=args.fire_pos_weight,
+                    aim_loss_weight=args.aim_loss_weight,
+                )
+                if aux_preds is not None:
+                    loss = loss + args.aux_head_weight * aux_loss_fn(aux_preds, bx, sample_weights=bw)
+                if bc_anchor is not None and args.bc_anchor_coef > 0.0:
+                    # Keep the round close to the champion. A warm start
+                    # alone does not protect the champion, because the BC
+                    # target is human traces and matching them pulls the
+                    # policy away from the bot combat skill that wins
+                    # games. The anchor makes the human imitation a
+                    # perturbation of the champion, not a replacement.
+                    kld = policy_kl_divergence(model, bc_anchor, bx, mode_id=bm)
+                    loss = loss + args.bc_anchor_coef * kld
             if scaler is not None:
                 scaler.scale(loss).backward()
                 scaler.unscale_(optimizer)
@@ -1671,13 +2435,33 @@ def main() -> int:
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
-            ep_losses.append(float(loss.item()))
+            _update_ema(ema_model, model, args.ema_decay)
+            ep_loss_sum.add_(loss.detach().to(torch.float32))
+            ep_steps += 1
+        if bc_scheduler is not None:
+            bc_scheduler.step()
 
-        mean_loss = float(np.mean(ep_losses))
-        ev = evaluate_policy(
-            model, device, human_ref_obs, provenance_tag=prov_tag,
-            episodes=3, horizon=90, seed=args.seed + epoch, mode_id=args.mode_id,
+        mean_loss = float((ep_loss_sum / max(1, ep_steps)).item())
+        do_eval = (
+            (epoch == args.bc_epochs)
+            if args.eval_every <= 0
+            else (epoch % args.eval_every == 0 or epoch == args.bc_epochs)
         )
+        if do_eval:
+            ev = evaluate_policy(
+                model, device, human_ref_obs, provenance_tag=prov_tag,
+                episodes=3, horizon=90, seed=args.seed + epoch, mode_id=args.mode_id,
+            )
+        else:
+            ev = {
+                "entropy": float("nan"),
+                "mean_jump_interval": float("nan"),
+                "mean_speed": float("nan"),
+                "jump_timing_error": float("nan"),
+                "imperfection_rate": float("nan"),
+                "authenticity_dist": float("nan"),
+                "authenticity_status": prov_tag,
+            }
         wall = time.monotonic() - t0
         append_metrics_row(
             metrics_csv,
@@ -1703,10 +2487,30 @@ def main() -> int:
             flush=True,
         )
         bc_done = epoch
-        save_checkpoint(ckpt_latest, model, anchor, optimizer, scaler, "bc", bc_done, refine_done, best_loss)
+        save_checkpoint(ckpt_latest, model, anchor, optimizer, scaler, "bc", bc_done, refine_done, best_loss, ema_model=ema_model)
         if mean_loss < best_loss:
             best_loss = mean_loss
-            save_checkpoint(ckpt_best, model, anchor, optimizer, scaler, "bc", bc_done, refine_done, best_loss)
+            save_checkpoint(ckpt_best, model, anchor, optimizer, scaler, "bc", bc_done, refine_done, best_loss, ema_model=ema_model)
+        if args.export_every_epoch:
+            # Export the weights after this epoch so the caller can evaluate
+            # EVERY epoch checkpoint and keep the best one. Without this the
+            # caller only ever sees the final epoch, which can be far worse
+            # than an earlier one.
+            ep_json = args.output_dir / f"policy_weights_epoch{epoch:02d}.json"
+            # fixture_only is computed after the training loop in main(), so
+            # use the same expression here. The epoch is a trained checkpoint,
+            # so it is NOT fixture only as long as BC actually ran.
+            ep_fixture_only = bool(is_synthetic or bc_done == 0)
+            ep_export_model = ema_model if ema_model is not None else model
+            if args.arch == "krbot2":
+                export_krbot2_json(ep_export_model, ep_json, fixture_only_not_trained=ep_fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
+                ep_bin = args.output_dir / f"policy_weights_epoch{epoch:02d}.krbot"
+                export_krbot2_binary(ep_export_model, ep_bin)
+            else:
+                export_krbot1_json(ep_export_model, ep_json, fixture_only_not_trained=ep_fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
+                ep_bin = args.output_dir / f"policy_weights_epoch{epoch:02d}.krbot"
+                export_krbot1_binary(ep_export_model, ep_bin)
+            print(f"[export] epoch {epoch} -> {ep_json.name}", flush=True)
 
     if (not budget_hit) and args.refine_mode != "none" and args.refine_epochs > 0:
         if anchor is None:
@@ -1719,7 +2523,7 @@ def main() -> int:
         # AdamW moments/step counters do not skew PPO/DAgger updates. When resuming inside
         # the refine stage, preserve the restored refine optimizer state.
         if resumed_stage == "bc" and refine_start == 1:
-            optimizer = torch.optim.AdamW(model.parameters(), lr=args.refine_lr, weight_decay=1e-4)
+            optimizer = _make_adamw(model.parameters(), lr=args.refine_lr, device=device, weight_decay=1e-4)
 
         for epoch in range(refine_start, args.refine_epochs + 1):
             if args.time_budget_sec > 0 and (time.monotonic() - t0) >= args.time_budget_sec:
@@ -1740,7 +2544,9 @@ def main() -> int:
                     model, anchor, optimizer, device, use_amp, scaler,
                     args.refine_episodes, args.refine_horizon, args.seed + 1000 + epoch,
                     mode_id=args.mode_id,
+                    amp_dtype=amp_dtype,
                 )
+            _update_ema(ema_model, model, args.ema_decay)
             ev = evaluate_policy(
                 model, device, human_ref_obs, provenance_tag=prov_tag,
                 episodes=3, horizon=90, seed=args.seed + 2000 + epoch, mode_id=args.mode_id,
@@ -1770,18 +2576,19 @@ def main() -> int:
                 flush=True,
             )
             refine_done = epoch
-            save_checkpoint(ckpt_latest, model, anchor, optimizer, scaler, args.refine_mode, bc_done, refine_done, best_loss)
+            save_checkpoint(ckpt_latest, model, anchor, optimizer, scaler, args.refine_mode, bc_done, refine_done, best_loss, ema_model=ema_model)
 
     fixture_only = bool(is_synthetic or (bc_done == 0 and refine_done == 0))
     krbot_path = args.output_dir / "policy_weights.krbot"
+    export_model = ema_model if ema_model is not None else model
     if args.arch == "krbot2":
-        nbytes = export_krbot2_json(model, weights_json, fixture_only_not_trained=fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
-        krbot_bytes = export_krbot2_binary(model, krbot_path)
+        nbytes = export_krbot2_json(export_model, weights_json, fixture_only_not_trained=fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
+        krbot_bytes = export_krbot2_binary(export_model, krbot_path)
         schema_name = WEIGHTS_SCHEMA_V2
         bin_tag = "KRBOT2_binary"
     else:
-        nbytes = export_krbot1_json(model, weights_json, fixture_only_not_trained=fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
-        krbot_bytes = export_krbot1_binary(model, krbot_path)
+        nbytes = export_krbot1_json(export_model, weights_json, fixture_only_not_trained=fixture_only, dataset_tier=dataset_tier, authenticity_status=prov_tag)
+        krbot_bytes = export_krbot1_binary(export_model, krbot_path)
         schema_name = WEIGHTS_SCHEMA_V1
         bin_tag = "KRBOT1_binary"
     print(
