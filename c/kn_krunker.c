@@ -5426,7 +5426,9 @@ static int load_session_file(KrConfig *cfg, const char *path) {
     }
     fclose(fp);
     cfg->session_loaded = 1;
-    snprintf(cfg->session_file, sizeof(cfg->session_file), "%s", path);
+    if (path != cfg->session_file) {
+        snprintf(cfg->session_file, sizeof(cfg->session_file), "%s", path);
+    }
     log_msg("session: loaded %s (cookie=%zuB matchmaker_cookie=%zuB access_token=%zuB "
             "validation_token=%zuB captcha_token=%zuB client_key=%zuB data_query=%zuB "
             "version_id=%s build=%s egress_hint=%s)",
@@ -5448,8 +5450,21 @@ static int save_session_file(const KrConfig *cfg) {
     if (!cfg || !cfg->session_file[0]) return -1;
     char tmp[600];
     snprintf(tmp, sizeof(tmp), "%s.tmp", cfg->session_file);
-    FILE *fp = fopen(tmp, "wb");
-    if (!fp) return -1;
+    /* The temp file holds credentials, so it is created with the final
+     * permissions instead of getting them afterwards: an open file is
+     * readable by anyone until chmod runs, and a crash in between leaves
+     * it that way. umask only removes bits, it cannot add them. */
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        log_msg("session: cannot create %s: %s", tmp, strerror(errno));
+        return -1;
+    }
+    FILE *fp = fdopen(fd, "wb");
+    if (!fp) {
+        close(fd);
+        unlink(tmp);
+        return -1;
+    }
     fprintf(fp, "# kn_krunker session file. Tokens rotate, cookies do not.\n");
     fprintf(fp, "COOKIE=\"%s\"\n", cfg->session_cookie);
     fprintf(fp, "MATCHMAKER_COOKIE=\"%s\"\n", cfg->matchmaker_cookie);
@@ -5466,7 +5481,15 @@ static int save_session_file(const KrConfig *cfg) {
         unlink(tmp);
         return -1;
     }
+    if (fsync(fileno(fp)) != 0) {
+        fclose(fp);
+        unlink(tmp);
+        return -1;
+    }
     fclose(fp);
+    /* The live file is replaced by a rename, never truncated in place: a
+     * crash mid-write leaves the old file whole, so the next run still has
+     * usable tokens. */
     if (rename(tmp, cfg->session_file) != 0) {
         unlink(tmp);
         return -1;
@@ -5490,6 +5513,8 @@ static void print_url_redacted(const char *url) {
     while (*p) {
         const char *amp = strchr(p, '&');
         size_t seglen = amp ? (size_t)(amp - p) : strlen(p);
+        /* The first query parameter has no '&' before it, so the match
+         * must not depend on one. */
         int is_masked = 0;
         for (size_t i = 0; i < sizeof(masked) / sizeof(masked[0]); i++) {
             size_t klen = strlen(masked[i]);
