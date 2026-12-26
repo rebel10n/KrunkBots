@@ -4102,7 +4102,7 @@ static void base64_encode(const uint8_t *data, size_t len, char *out, size_t cap
 
 static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHeaders *extra,
                        HttpResp *out) {
-    char host[256], path[1024], proxy_host[256], proxy_user[384], proxy_pass[384];
+    char host[256], path[8192], proxy_host[256], proxy_user[384], proxy_pass[384];
     /* port stays 0 until the URL is parsed, so the scheme default
      * (80 for http, 443 for https) applies when the URL has no explicit port. */
     int port = 0;
@@ -4789,6 +4789,56 @@ static void kr_build_ws_url_from_lobby(const KrLobbyMeta *meta, const char *fall
     snprintf(out_ws_url, ws_url_cap, "wss://%s:%d%s", meta->host, port, out_path);
 }
 
+/* Redact a matchmaker body before it goes into a log line: the lobby
+ * accessToken and the clientKey are credentials. The lengths stay, so the
+ * log still shows the shape of the answer. */
+static void kr_redact_body(const char *body, char *out, size_t cap) {
+    static const char *const secrets[] = {"accessToken", "clientKey", "validationToken",
+                                          "captchaToken"};
+    if (!out || cap == 0) return;
+    if (!body || !*body) {
+        if (cap) out[0] = '\0';
+        return;
+    }
+    size_t n = 0;
+    const char *p = body;
+    while (*p && n + 1 < cap) {
+        const char *hit = NULL;
+        size_t hit_len = 0;
+        for (size_t i = 0; i < sizeof(secrets) / sizeof(secrets[0]); i++) {
+            char pat[64];
+            snprintf(pat, sizeof(pat), "\"%s\":\"", secrets[i]);
+            const char *h = strstr(p, pat);
+            if (h && (!hit || h < hit)) {
+                hit = h;
+                hit_len = strlen(pat);
+            }
+        }
+        if (!hit) {
+            size_t take = strlen(p);
+            if (take > cap - 1 - n) take = cap - 1 - n;
+            memcpy(out + n, p, take);
+            n += take;
+            break;
+        }
+        size_t take = (size_t)(hit - p);
+        if (take > cap - 1 - n) take = cap - 1 - n;
+        memcpy(out + n, p, take);
+        n += take;
+        const char *vstart = hit + hit_len;
+        const char *vend = strchr(vstart, '"');
+        size_t vlen = vend ? (size_t)(vend - vstart) : 0;
+        char red[64];
+        int rn = snprintf(red, sizeof(red), "<redacted:%zuB>", vlen);
+        if (rn > 0 && n + (size_t)rn < cap) {
+            memcpy(out + n, red, (size_t)rn);
+            n += (size_t)rn;
+        }
+        p = vend ? vend : vstart + vlen;
+    }
+    out[n] = '\0';
+}
+
 /* ------------------------------------------------------------------ */
 /* Session                                                             */
 /* ------------------------------------------------------------------ */
@@ -4800,6 +4850,7 @@ static void kr_build_ws_url_from_lobby(const KrLobbyMeta *meta, const char *fall
 #define KR_CLI_SET_VALIDATION_TOKEN (1u << 1)
 #define KR_CLI_SET_DATA_QUERY (1u << 2)
 #define KR_CLI_SET_REGION (1u << 3)
+#define KR_CLI_SET_CAPTCHA_TOKEN (1u << 4)
 
 typedef struct {
     const char *ws_url;
@@ -4827,6 +4878,8 @@ typedef struct {
     char region[64];
     char access_token[2048];
     char validation_token[4096];
+    char captcha_token[4096];
+    char captcha_bridge[512];
     char data_query[128];
     char client_version_id[128];
     char client_build[64];
@@ -5350,6 +5403,9 @@ static int load_session_file(KrConfig *cfg, const char *path) {
         } else if (strcmp(key, "VALIDATION_TOKEN") == 0) {
             if (!(cfg->cli_set_mask & KR_CLI_SET_VALIDATION_TOKEN))
                 snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", val);
+        } else if (strcmp(key, "CAPTCHA_TOKEN") == 0) {
+            if (!(cfg->cli_set_mask & KR_CLI_SET_CAPTCHA_TOKEN))
+                snprintf(cfg->captcha_token, sizeof(cfg->captcha_token), "%s", val);
         } else if (strcmp(key, "CLIENT_KEY") == 0) {
             snprintf(cfg->session_client_key, sizeof(cfg->session_client_key), "%s", val);
             if (!cfg->client_id[0])
@@ -5372,14 +5428,334 @@ static int load_session_file(KrConfig *cfg, const char *path) {
     cfg->session_loaded = 1;
     snprintf(cfg->session_file, sizeof(cfg->session_file), "%s", path);
     log_msg("session: loaded %s (cookie=%zuB matchmaker_cookie=%zuB access_token=%zuB "
-            "validation_token=%zuB client_key=%zuB data_query=%zuB version_id=%s build=%s "
-            "egress_hint=%s)",
+            "validation_token=%zuB captcha_token=%zuB client_key=%zuB data_query=%zuB "
+            "version_id=%s build=%s egress_hint=%s)",
             path, strlen(cfg->session_cookie), strlen(cfg->matchmaker_cookie),
             strlen(cfg->access_token), strlen(cfg->validation_token),
-            strlen(cfg->session_client_key), strlen(cfg->data_query),
+            strlen(cfg->captcha_token), strlen(cfg->session_client_key),
+            strlen(cfg->data_query),
             cfg->client_version_id[0] ? cfg->client_version_id : "(unset)",
             cfg->client_build[0] ? cfg->client_build : "(unset)",
             cfg->egress_hint[0] ? cfg->egress_hint : "(unset)");
+    return 0;
+}
+
+/* Write the current session values back to the session file so the next
+ * run starts from fresh tokens instead of the stale ones it had. The
+ * cookies stay as they are: a clearance cookie is bound to a browser
+ * egress IP and is not ours to mint. */
+static int save_session_file(const KrConfig *cfg) {
+    if (!cfg || !cfg->session_file[0]) return -1;
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", cfg->session_file);
+    FILE *fp = fopen(tmp, "wb");
+    if (!fp) return -1;
+    fprintf(fp, "# kn_krunker session file. Tokens rotate, cookies do not.\n");
+    fprintf(fp, "COOKIE=\"%s\"\n", cfg->session_cookie);
+    fprintf(fp, "MATCHMAKER_COOKIE=\"%s\"\n", cfg->matchmaker_cookie);
+    fprintf(fp, "ACCESS_TOKEN=\"%s\"\n", cfg->access_token);
+    fprintf(fp, "VALIDATION_TOKEN=\"%s\"\n", cfg->validation_token);
+    fprintf(fp, "CLIENT_KEY=\"%s\"\n", cfg->session_client_key);
+    fprintf(fp, "DATA_QUERY='%s'\n", cfg->data_query);
+    fprintf(fp, "CLIENT_VERSION_ID=\"%s\"\n", cfg->client_version_id);
+    fprintf(fp, "CLIENT_BUILD=\"%s\"\n", cfg->client_build);
+    fprintf(fp, "EGRESS_HINT=\"%s\"\n", cfg->egress_hint);
+    fprintf(fp, "REGION=\"%s\"\n", cfg->region);
+    if (fflush(fp) != 0) {
+        fclose(fp);
+        unlink(tmp);
+        return -1;
+    }
+    fclose(fp);
+    if (rename(tmp, cfg->session_file) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    chmod(cfg->session_file, 0600);
+    log_msg("session: wrote %s (access_token=%zuB validation_token=%zuB)",
+            cfg->session_file, strlen(cfg->access_token), strlen(cfg->validation_token));
+    return 0;
+}
+
+/* Print a URL with the credential query parameters masked. The
+ * validationToken and the accessToken are in the query string, so printing
+ * the raw URL would publish a live credential to the terminal. */
+static void print_url_redacted(const char *url) {
+    if (!url) {
+        printf("(null)\n");
+        return;
+    }
+    static const char *const masked[] = {"validationToken", "accessToken", "captchaToken"};
+    const char *p = url;
+    while (*p) {
+        const char *amp = strchr(p, '&');
+        size_t seglen = amp ? (size_t)(amp - p) : strlen(p);
+        int is_masked = 0;
+        for (size_t i = 0; i < sizeof(masked) / sizeof(masked[0]); i++) {
+            size_t klen = strlen(masked[i]);
+            if (seglen > klen && strncmp(p, masked[i], klen) == 0 && p[klen] == '=') {
+                is_masked = 1;
+                break;
+            }
+        }
+        if (is_masked) {
+            const char *eq = strchr(p, '=');
+            size_t vlen = (eq && amp) ? (size_t)(amp - eq - 1) : strlen(eq ? eq + 1 : "");
+            printf("%.*s=<redacted:%zuB>", (int)(eq - p), p, vlen);
+        } else {
+            printf("%.*s", (int)seglen, p);
+        }
+        if (!amp) break;
+        printf("&");
+        p = amp + 1;
+    }
+    printf("\n");
+}
+
+/* Print a request header block for the dry run without leaking a
+ * credential: the header names stay visible, the values become a length.
+ * A dry run exists to prove the headers are right, not to publish the
+ * session cookies and the bearer token to the terminal and the log. */
+static void print_headers_redacted(const HttpExtraHeaders *extra) {
+    printf("User-Agent: kn_krunker/1\n");
+    printf("Accept: application/json\n");
+    if (!extra || !extra->len) return;
+    const char *p = extra->buf;
+    while (*p) {
+        const char *eol = strstr(p, "\r\n");
+        if (!eol) break;
+        size_t linelen = (size_t)(eol - p);
+        const char *colon = memchr(p, ':', linelen);
+        if (!colon) {
+            p = eol + 2;
+            continue;
+        }
+        size_t namelen = (size_t)(colon - p);
+        const char *vstart = colon + 1;
+        while (vstart < eol && (*vstart == ' ' || *vstart == '\t')) vstart++;
+        size_t vlen = (size_t)(eol - vstart);
+        if (namelen == 6 && strncasecmp(p, "Cookie", 6) == 0) {
+            printf("Cookie: <redacted:%zuB>\n", vlen);
+        } else if (namelen == 13 && strncasecmp(p, "Authorization", 13) == 0) {
+            const char *sp = memchr(vstart, ' ', vlen);
+            if (sp) {
+                size_t blen = vlen - (size_t)(sp - vstart) - 1;
+                printf("Authorization: %.*s <redacted:%zuB>\n", (int)(sp - vstart), vstart, blen);
+            } else {
+                printf("Authorization: <redacted:%zuB>\n", vlen);
+            }
+        } else {
+            printf("%.*s: %.*s\n", (int)namelen, p, (int)vlen, vstart);
+        }
+        p = eol + 2;
+    }
+}
+
+/* Build a seek-game URL with optional target game, validationToken,
+ * dataQuery, single-use captchaToken, and accessToken. */
+static size_t kr_build_seek_game_url(const char *base, const char *region,
+                                     const char *target_game_id, const char *validation_token,
+                                     const char *data_query, const char *captcha_token,
+                                     const char *access_token, char *out_url, size_t out_cap) {
+    if (!out_url || out_cap == 0) return 0;
+    const char *b = (base && *base) ? base : "https://matchmaker.krunker.io";
+    const char *r = (region && *region) ? region : "us-nj";
+    int n = snprintf(out_url, out_cap,
+                     "%s/seek-game?hostname=krunker.io&region=%s&autoChangeGame=false", b, r);
+    if (n < 0) {
+        out_url[0] = '\0';
+        return 0;
+    }
+    size_t ulen = (size_t)n;
+    if (ulen >= out_cap) ulen = out_cap - 1;
+    if (target_game_id && target_game_id[0] && ulen + 1 < out_cap) {
+        char genc[256];
+        url_encode(target_game_id, genc, sizeof(genc));
+        /* Live matchmaker.krunker.io expects "game=<ID>" (per kr_app_bg.wat);
+         * local kr-server checks "gameId=<ID>". Send both for full compatibility. */
+        int gn = snprintf(out_url + ulen, out_cap - ulen, "&game=%s&gameId=%s", genc, genc);
+        if (gn > 0) ulen = (ulen + (size_t)gn < out_cap) ? ulen + (size_t)gn : out_cap - 1;
+    }
+    if (validation_token && ulen + 1 < out_cap) {
+        char enc[4096];
+        url_encode(validation_token, enc, sizeof(enc));
+        int vn = snprintf(out_url + ulen, out_cap - ulen, "&validationToken=%s", enc);
+        if (vn > 0) ulen = (ulen + (size_t)vn < out_cap) ? ulen + (size_t)vn : out_cap - 1;
+    }
+    if (data_query && ulen + 1 < out_cap) {
+        char enc[512];
+        url_encode(data_query, enc, sizeof(enc));
+        int dn = snprintf(out_url + ulen, out_cap - ulen, "&dataQuery=%s", enc);
+        if (dn > 0) ulen = (ulen + (size_t)dn < out_cap) ? ulen + (size_t)dn : out_cap - 1;
+    }
+    if (captcha_token && captcha_token[0] && ulen + 1 < out_cap) {
+        char enc[6144];
+        url_encode(captcha_token, enc, sizeof(enc));
+        int cn = snprintf(out_url + ulen, out_cap - ulen, "&captchaToken=%s", enc);
+        if (cn > 0) ulen = (ulen + (size_t)cn < out_cap) ? ulen + (size_t)cn : out_cap - 1;
+    }
+    if (access_token && ulen + 1 < out_cap) {
+        char enc[4096];
+        url_encode(access_token, enc, sizeof(enc));
+        int an = snprintf(out_url + ulen, out_cap - ulen, "&accessToken=%s", enc);
+        if (an > 0) ulen = (ulen + (size_t)an < out_cap) ? ulen + (size_t)an : out_cap - 1;
+    }
+    return ulen;
+}
+
+/* Fetch a fresh single-use captchaToken (and optional validationToken and
+ * accessToken) by invoking --captcha-bridge PATH. Accepts either a raw token
+ * on stdout or a JSON object containing "captchaToken". */
+static int kr_captcha_bridge_fetch(KrConfig *cfg, char *out_tok, size_t out_cap) {
+    if (!cfg || !cfg->captcha_bridge[0] || !out_tok || out_cap == 0) return -1;
+    out_tok[0] = '\0';
+    FILE *fp = popen(cfg->captcha_bridge, "r");
+    if (!fp) {
+        log_msg("captcha-bridge: popen failed for %s: %s", cfg->captcha_bridge, strerror(errno));
+        return -1;
+    }
+    char buf[16384];
+    size_t used = 0;
+    while (used + 1 < sizeof(buf)) {
+        size_t got = fread(buf + used, 1, sizeof(buf) - 1 - used, fp);
+        if (got == 0) break;
+        used += got;
+    }
+    buf[used] = '\0';
+    int prc = pclose(fp);
+    if (prc != 0) {
+        log_msg("captcha-bridge: %s exited with status %d", cfg->captcha_bridge, prc);
+        return -1;
+    }
+    while (used > 0 && (buf[used - 1] == '\n' || buf[used - 1] == '\r' ||
+                        buf[used - 1] == ' ' || buf[used - 1] == '\t')) {
+        buf[--used] = '\0';
+    }
+    char *start = buf;
+    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') start++;
+    if (!*start) {
+        log_msg("captcha-bridge: %s returned empty output", cfg->captcha_bridge);
+        return -1;
+    }
+    if (*start == '{') {
+        if (json_str(start, "captchaToken", out_tok, out_cap) != 0 || !out_tok[0]) {
+            log_msg("captcha-bridge: JSON output missing captchaToken");
+            return -1;
+        }
+        char vt[4096];
+        if (json_str(start, "validationToken", vt, sizeof(vt)) == 0 && vt[0]) {
+            snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", vt);
+        }
+        char at[2048];
+        if (json_str(start, "accessToken", at, sizeof(at)) == 0 && at[0]) {
+            snprintf(cfg->access_token, sizeof(cfg->access_token), "%s", at);
+        }
+    } else {
+        size_t slen = strlen(start);
+        if (slen >= out_cap) {
+            log_msg("captcha-bridge: token too large (%zuB >= %zuB)", slen, out_cap);
+            return -1;
+        }
+        memcpy(out_tok, start, slen + 1);
+    }
+    log_msg("captcha-bridge: fetched fresh captchaToken (%zuB)", strlen(out_tok));
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dry run                                                             */
+/* ------------------------------------------------------------------ */
+
+/* --dry-run proves the session values work without touching a game
+ * server: it runs the token request and the seek-game request, prints the
+ * resolved request headers and the response status and body, and never
+ * opens the game WebSocket. */
+static int run_dry_run(KrConfig *cfg) {
+    const char *base = (cfg->http_base && *cfg->http_base) ? cfg->http_base
+                                                           : "https://matchmaker.krunker.io";
+    const char *proxy = (cfg->use_proxy && cfg->proxy_url && *cfg->proxy_url) ? cfg->proxy_url
+                                                                            : NULL;
+
+    log_msg("dry-run: egress mode=%s proxy=%s session_file=%s",
+            (cfg->use_proxy || cfg->warp_pool_enabled) ? "proxy" : "direct",
+            proxy ? proxy : "(none)", cfg->session_file[0] ? cfg->session_file : "(none)");
+
+    /* Step 1: the validation ticket. */
+    char turl[600];
+    snprintf(turl, sizeof(turl), "%s/generate-token", base);
+    HttpExtraHeaders textra;
+    memset(&textra, 0, sizeof(textra));
+    add_session_cookie_header(cfg, turl, 1, &textra);
+    HttpResp thr;
+    memset(&thr, 0, sizeof(thr));
+    printf("=== dry-run: GET ===\n");
+    print_url_redacted(turl);
+    print_headers_redacted(textra.len ? &textra : NULL);
+    int trc = http_get_ex(turl, proxy, textra.len ? &textra : NULL, &thr);
+    if (trc != 0) {
+        printf("--- transport error ---\nrequest failed (no response)\n");
+        log_msg("dry-run: generate-token request failed");
+        return 2;
+    }
+    printf("--- response ---\nstatus=%d\nbody=%s\n", thr.status, thr.body);
+    if (thr.status == 200) {
+        snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", thr.body);
+        char *nl = strpbrk(cfg->validation_token, "\r\n");
+        if (nl) *nl = '\0';
+        log_msg("dry-run: validationToken acquired (%zuB)", strlen(cfg->validation_token));
+        if (cfg->session_file[0]) (void)save_session_file(cfg);
+    } else {
+        log_msg("dry-run: generate-token failed (status %d)", thr.status);
+    }
+
+    /* Step 2: seek-game with the session values. */
+    char captcha_tok[4096];
+    captcha_tok[0] = '\0';
+    if (cfg->captcha_bridge[0]) {
+        (void)kr_captcha_bridge_fetch(cfg, captcha_tok, sizeof(captcha_tok));
+    } else if (cfg->captcha_token[0]) {
+        snprintf(captcha_tok, sizeof(captcha_tok), "%s", cfg->captcha_token);
+        cfg->captcha_token[0] = '\0';
+    }
+    log_msg("dry-run: seek-game captchaToken=%s (%zuB)",
+            captcha_tok[0] ? "present" : "absent", strlen(captcha_tok));
+    char url[8192];
+    (void)kr_build_seek_game_url(base, cfg->region, NULL, cfg->validation_token,
+                                 cfg->data_query, captcha_tok, cfg->access_token,
+                                 url, sizeof(url));
+    HttpExtraHeaders extra;
+    memset(&extra, 0, sizeof(extra));
+    add_session_cookie_header(cfg, base, 1, &extra);
+    if (cfg->access_token[0]) {
+        char line[4096];
+        snprintf(line, sizeof(line), "Authorization: Bearer %s\r\n", cfg->access_token);
+        http_extra_add(&extra, line);
+    }
+    printf("=== dry-run: GET ===\n");
+    print_url_redacted(url);
+    print_headers_redacted(extra.len ? &extra : NULL);
+    HttpResp hr;
+    memset(&hr, 0, sizeof(hr));
+    int hrc = http_get_ex(url, proxy, extra.len ? &extra : NULL, &hr);
+    if (hrc != 0) {
+        printf("--- transport error ---\nrequest failed (no response)\n");
+        log_msg("dry-run: seek-game request failed");
+        return 2;
+    }
+    printf("--- response ---\nstatus=%d\nbody=%s\n", hr.status, hr.body);
+    KrLobbyMeta meta;
+    memset(&meta, 0, sizeof(meta));
+    if (hr.status == 200 && kr_parse_seek_lobby_meta(hr.body, &meta) == 0) {
+        printf("--- lobby ---\ngame_id=%s\nhost=%s\nport=%d\nws_port=%d\npath=%s\n",
+               meta.game_id, meta.host, meta.port, meta.ws_port, meta.path);
+        log_msg("dry-run: seek-game accepted (game_id=%s host=%s)", meta.game_id, meta.host);
+    } else {
+        char red[1024];
+        kr_redact_body(hr.body, red, sizeof(red));
+        log_msg("dry-run: seek-game rejected (status %d body=%s)", hr.status, red);
+    }
+    printf("captcha_gated=%d\n", cfg->captcha_gated);
+    printf("dry_run_ok=%d\n", (hr.status == 200) ? 1 : 0);
     return 0;
 }
 
@@ -5612,43 +5988,28 @@ static int matchmaker_seek_game(KrConfig *cfg, KrLobbyMeta *out_lobby_meta) {
             http_extra_add(&extra, line);
         }
 
-        char url[4096];
-        snprintf(url, sizeof(url),
-                 "%s/seek-game?hostname=krunker.io&region=%s&autoChangeGame=false",
-                 cfg->http_base, cfg->region[0] ? cfg->region : "us-nj");
-        size_t ulen = strlen(url);
-        int requested_target = 0;
-        if (cfg->target_game_id[0] && !cfg->sticky_fallback) {
-            char genc[256];
-            url_encode(cfg->target_game_id, genc, sizeof(genc));
-            /* Live matchmaker.krunker.io expects "game=<ID>" (per kr_app_bg.wat);
-             * local kr-server checks "gameId=<ID>". Send both for full compatibility. */
-            ulen += (size_t)snprintf(url + ulen, sizeof(url) - ulen, "&game=%s&gameId=%s", genc,
-                                     genc);
-            requested_target = 1;
+        char captcha_tok[4096];
+        captcha_tok[0] = '\0';
+        if (cfg->captcha_bridge[0]) {
+            (void)kr_captcha_bridge_fetch(cfg, captcha_tok, sizeof(captcha_tok));
+        } else if (cfg->captcha_token[0]) {
+            snprintf(captcha_tok, sizeof(captcha_tok), "%s", cfg->captcha_token);
+            /* Single-use token: consume so retries never replay a stale one. */
+            cfg->captcha_token[0] = '\0';
         }
-        {
-            char enc[4096];
-            url_encode(cfg->validation_token, enc, sizeof(enc));
-            ulen += (size_t)snprintf(url + ulen, sizeof(url) - ulen, "&validationToken=%s", enc);
-        }
-        {
-            char enc[512];
-            url_encode(cfg->data_query, enc, sizeof(enc));
-            ulen += (size_t)snprintf(url + ulen, sizeof(url) - ulen, "&dataQuery=%s", enc);
-        }
-        {
-            char enc[4096];
-            url_encode(cfg->access_token, enc, sizeof(enc));
-            ulen += (size_t)snprintf(url + ulen, sizeof(url) - ulen, "&accessToken=%s", enc);
-        }
-        if (attempt == 0) {
-            log_msg("seek-game: region=%s target_game_id=%s validationToken=%zuB "
-                    "accessToken=%zuB dataQuery=%zuB",
-                    cfg->region, requested_target ? cfg->target_game_id : "(any)",
-                    strlen(cfg->validation_token), strlen(cfg->access_token),
-                    strlen(cfg->data_query));
-        }
+
+        char url[8192];
+        int requested_target = (cfg->target_game_id[0] && !cfg->sticky_fallback) ? 1 : 0;
+        (void)kr_build_seek_game_url(cfg->http_base, cfg->region,
+                                     requested_target ? cfg->target_game_id : NULL,
+                                     cfg->validation_token, cfg->data_query,
+                                     captcha_tok, cfg->access_token, url, sizeof(url));
+        log_msg("seek-game: attempt=%d region=%s target_game_id=%s validationToken=%zuB "
+                "accessToken=%zuB dataQuery=%zuB captchaToken=%s (%zuB)",
+                attempt + 1, cfg->region, requested_target ? cfg->target_game_id : "(any)",
+                strlen(cfg->validation_token), strlen(cfg->access_token),
+                strlen(cfg->data_query), captcha_tok[0] ? "present" : "absent",
+                strlen(captcha_tok));
 
         HttpResp hr;
         memset(&hr, 0, sizeof(hr));
@@ -7110,6 +7471,104 @@ static int client_parity_self_test(void) {
             return 1;
         }
     }
+
+    /* Command line precedence: a token given on the command line survives a
+     * session file reload, a token only the file has is loaded, and the
+     * session file never overrides an explicit region. */
+    {
+        char tmp_tmpl[] = "/tmp/kn_prec_test_XXXXXX";
+        int sfd = mkstemp(tmp_tmpl);
+        if (sfd < 0) {
+            fprintf(stderr, "client_parity_self_test: mkstemp failed\n");
+            return 1;
+        }
+        const char *sample_env =
+            "ACCESS_TOKEN=file_token\n"
+            "VALIDATION_TOKEN=file_vt\n"
+            "CAPTCHA_TOKEN=file_ct_abc+123\n"
+            "DATA_QUERY='{\"v\":\"file\"}'\n"
+            "REGION=eu-fra\n"
+            "CLIENT_KEY=file_key\n";
+        ssize_t sw = write(sfd, sample_env, strlen(sample_env));
+        close(sfd);
+        if (sw != (ssize_t)strlen(sample_env)) {
+            unlink(tmp_tmpl);
+            fprintf(stderr, "client_parity_self_test: write failed\n");
+            return 1;
+        }
+        KrConfig pcfg;
+        memset(&pcfg, 0, sizeof(pcfg));
+        snprintf(pcfg.access_token, sizeof(pcfg.access_token), "%s", "cli_token");
+        snprintf(pcfg.validation_token, sizeof(pcfg.validation_token), "%s", "cli_vt");
+        pcfg.cli_set_mask = KR_CLI_SET_ACCESS_TOKEN | KR_CLI_SET_VALIDATION_TOKEN;
+        if (load_session_file(&pcfg, tmp_tmpl) != 0) {
+            unlink(tmp_tmpl);
+            fprintf(stderr, "client_parity_self_test: precedence load failed\n");
+            return 1;
+        }
+        unlink(tmp_tmpl);
+        if (strcmp(pcfg.access_token, "cli_token") != 0 ||
+            strcmp(pcfg.validation_token, "cli_vt") != 0) {
+            fprintf(stderr, "client_parity_self_test: command line token was overwritten\n");
+            return 1;
+        }
+        if (strcmp(pcfg.data_query, "{\"v\":\"file\"}") != 0) {
+            fprintf(stderr, "client_parity_self_test: file data_query not loaded\n");
+            return 1;
+        }
+        if (strcmp(pcfg.region, "eu-fra") != 0) {
+            fprintf(stderr, "client_parity_self_test: file region not loaded\n");
+            return 1;
+        }
+        if (strcmp(pcfg.session_client_key, "file_key") != 0) {
+            fprintf(stderr, "client_parity_self_test: file client key not loaded\n");
+            return 1;
+        }
+        if (strcmp(pcfg.captcha_token, "file_ct_abc+123") != 0) {
+            fprintf(stderr, "client_parity_self_test: file captcha_token not loaded\n");
+            return 1;
+        }
+    }
+
+    /* seek-game URL construction: captchaToken is URL-encoded when present
+     * and omitted when absent. */
+    {
+        char surl[8192];
+        (void)kr_build_seek_game_url("https://matchmaker.krunker.io", "us-nj", "NY:t3bo2",
+                                     "vt_1", "{\"v\":\"abc\"}", "1.tok+a/b=c", "jwt_1",
+                                     surl, sizeof(surl));
+        if (!strstr(surl, "&captchaToken=1.tok%2Ba%2Fb%3Dc") ||
+            !strstr(surl, "&game=NY%3At3bo2") ||
+            !strstr(surl, "&validationToken=vt_1") ||
+            !strstr(surl, "&accessToken=jwt_1")) {
+            fprintf(stderr, "client_parity_self_test: seek-game captchaToken URL mismatch\n");
+            return 1;
+        }
+        (void)kr_build_seek_game_url("https://matchmaker.krunker.io", "us-nj", NULL,
+                                     "vt_1", "{\"v\":\"abc\"}", "", "jwt_1",
+                                     surl, sizeof(surl));
+        if (strstr(surl, "captchaToken=")) {
+            fprintf(stderr, "client_parity_self_test: empty captchaToken should be omitted\n");
+            return 1;
+        }
+    }
+
+    /* Redaction: a matchmaker body that carries a token must not carry it
+     * into the log line, and the length must stay visible. */
+    {
+        char red[256];
+        const char *body =
+            "{\"gameId\":\"SV:abc12\",\"accessToken\":\"secret-token-value\",\"clientKey\":\"ck-xyz\"}";
+        kr_redact_body(body, red, sizeof(red));
+        if (strstr(red, "secret-token-value") || strstr(red, "ck-xyz")) {
+            fprintf(stderr, "client_parity_self_test: redaction leaked a secret\n");
+            return 1;
+        }
+        if (!strstr(red, "<redacted:") || !strstr(red, "SV:abc12")) {
+            fprintf(stderr, "client_parity_self_test: redaction shape mismatch\n");
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -7157,7 +7616,12 @@ static void usage(const char *argv0) {
             "  --region R           matchmaker region (default us-nj)\n"
             "  --access-token T      crucible accessToken for the public matchmaker\n"
             "  --validation-token T  matchmaker validationToken\n"
+            "  --captcha-token T     single-use matchmaker captchaToken\n"
+            "  --captcha-bridge PATH executable printing a fresh captchaToken (or JSON) per seek\n"
             "  --data-query Q        matchmaker dataQuery blob\n"
+            "  --dry-run             prove the session values: run the token and seek-game\n"
+            "                        requests, print the headers and the responses, and never\n"
+            "                        open the game WebSocket\n"
             "  --generate-token      GET /generate-token, print the ticket and exit\n"
             "  --anonymous-login     get a crucible anonymous accessToken first\n"
             "  --public              full public path: login, token, seek-game, join\n"
@@ -7303,6 +7767,11 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--validation-token") == 0 && i + 1 < argc) {
         snprintf(cfg.validation_token, sizeof(cfg.validation_token), "%s", argv[++i]);
         cfg.cli_set_mask |= KR_CLI_SET_VALIDATION_TOKEN;
+    } else if (strcmp(argv[i], "--captcha-token") == 0 && i + 1 < argc) {
+        snprintf(cfg.captcha_token, sizeof(cfg.captcha_token), "%s", argv[++i]);
+        cfg.cli_set_mask |= KR_CLI_SET_CAPTCHA_TOKEN;
+    } else if (strcmp(argv[i], "--captcha-bridge") == 0 && i + 1 < argc) {
+        snprintf(cfg.captcha_bridge, sizeof(cfg.captcha_bridge), "%s", argv[++i]);
     } else if (strcmp(argv[i], "--data-query") == 0 && i + 1 < argc) {
         snprintf(cfg.data_query, sizeof(cfg.data_query), "%s", argv[++i]);
         cfg.cli_set_mask |= KR_CLI_SET_DATA_QUERY;
@@ -7487,6 +7956,12 @@ int main(int argc, char **argv) {
     if (cfg.use_proxy && (!cfg.proxy_url || !*cfg.proxy_url)) {
         fprintf(stderr, "error: --use-proxy requires --proxy\n");
         return 1;
+    }
+
+    /* --dry-run: prove the session values work, then stop. No game server
+     * is contacted, no shard is written, no lobby is joined. */
+    if (cfg.dry_run) {
+        return run_dry_run(&cfg);
     }
 
     /* Sticky lobby mode: target ONE gameId, join it, and if the server closes
