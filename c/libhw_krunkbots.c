@@ -95,6 +95,7 @@ typedef struct {
     uint64_t rejoins;
     uint64_t restarts;
     uint64_t captcha_refreshes;
+    int captcha_streak;
     uint64_t rss_kb;
     double ping_ms;
     double fps;
@@ -133,6 +134,8 @@ typedef struct {
     volatile int stop_flag;
 
     double start_mono;
+    double last_rss_mono;
+    uint64_t host_rss_kb;
     uint64_t tot_records;
     uint64_t tot_bytes;
     uint64_t tot_sessions;
@@ -514,6 +517,23 @@ static void read_slot_summary(const KrunkbotsMod *m, BotSlot *s) {
     }
 }
 
+static double backoff_with_jitter(double base_s, double cap_s) {
+    static uint32_t s_rng = 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint32_t x = s_rng ^ (uint32_t)ts.tv_nsec ^ (uint32_t)(ts.tv_sec * 2654435761u);
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s_rng = x ? x : 0x9e3779b9u;
+    /* +/-15% jitter, clamped to [1.0, cap_s]. */
+    double frac = (double)(s_rng % 3001u) / 10000.0; /* 0.0000 .. 0.3000 */
+    double val = base_s * (0.85 + frac);
+    if (val > cap_s) val = cap_s;
+    if (val < 1.0) val = 1.0;
+    return val;
+}
+
 static void parse_bot_line(BotSlot *s, const char *line) {
     const char *p = NULL;
     if ((p = strstr(line, "seek-game HTTP 200 gameId=")) != NULL) {
@@ -524,6 +544,7 @@ static void parse_bot_line(BotSlot *s, const char *line) {
             i++;
         }
         s->game_id[i] = '\0';
+        if (s->game_id[0]) s->assigned_game[0] = '\0';
         s->state = BOT_RUNNING;
     } else if ((p = strstr(line, "game_id=")) != NULL) {
         p += strlen("game_id=");
@@ -533,6 +554,7 @@ static void parse_bot_line(BotSlot *s, const char *line) {
             i++;
         }
         s->game_id[i] = '\0';
+        if (s->game_id[0]) s->assigned_game[0] = '\0';
     } else if ((p = strstr(line, "self player sid=")) != NULL) {
         s->self_sid = atoi(p + strlen("self player sid="));
         s->state = BOT_RUNNING;
@@ -569,16 +591,37 @@ static void drain_bot_pipe(BotSlot *s) {
     for (;;) {
         ssize_t n = read(s->pipe_fd, buf, sizeof(buf));
         if (n > 0) {
-            for (ssize_t i = 0; i < n; i++) {
-                char c = buf[i];
-                if (c == '\n' || c == '\r' || s->line_len + 1 >= sizeof(s->line_buf)) {
+            const char *p = buf;
+            size_t rem = (size_t)n;
+            while (rem > 0) {
+                const char *nl = (const char *)memchr(p, '\n', rem);
+                const char *cr = (const char *)memchr(p, '\r', nl ? (size_t)(nl - p) : rem);
+                const char *sep = cr ? cr : nl;
+                size_t chunk = sep ? (size_t)(sep - p) : rem;
+                while (chunk > 0) {
+                    size_t space = sizeof(s->line_buf) - 1 - s->line_len;
+                    size_t take = (chunk < space) ? chunk : space;
+                    if (take > 0) {
+                        memcpy(s->line_buf + s->line_len, p, take);
+                        s->line_len += take;
+                        p += take;
+                        chunk -= take;
+                        rem -= take;
+                    }
+                    if (s->line_len + 1 >= sizeof(s->line_buf)) {
+                        s->line_buf[s->line_len] = '\0';
+                        parse_bot_line(s, s->line_buf);
+                        s->line_len = 0;
+                    }
+                }
+                if (sep) {
                     if (s->line_len > 0) {
                         s->line_buf[s->line_len] = '\0';
                         parse_bot_line(s, s->line_buf);
                         s->line_len = 0;
                     }
-                } else {
-                    s->line_buf[s->line_len++] = c;
+                    p++;
+                    rem--;
                 }
             }
         } else if (n == 0) {
@@ -988,7 +1031,16 @@ static void reap_slot(KrunkbotsMod *m, BotSlot *s, int status, double now) {
 
     if (WIFEXITED(status)) {
         int code = WEXITSTATUS(status);
-        if (code == 0) {
+        if (s->saw_captcha) {
+            copy_str(s->end_reason, sizeof(s->end_reason), "captcha_token_refresh");
+            s->captcha_streak++;
+            double cap_base = 15.0;
+            for (int ci = 1; ci < s->captcha_streak && cap_base < 300.0; ci++) {
+                cap_base *= 2.0;
+            }
+            if (cap_base > 300.0) cap_base = 300.0;
+            s->backoff_s = backoff_with_jitter(cap_base, 300.0);
+        } else if (code == 0) {
             if (s->pinned_game[0]) {
                 copy_str(s->end_reason, sizeof(s->end_reason), "sticky_rejoin");
                 s->rejoins++;
@@ -996,10 +1048,18 @@ static void reap_slot(KrunkbotsMod *m, BotSlot *s, int status, double now) {
                 copy_str(s->end_reason, sizeof(s->end_reason), "completed");
                 rotate_slot_region(m, s);
             }
-            s->backoff_s = m->restart_backoff_s;
-        } else if (s->saw_captcha) {
-            copy_str(s->end_reason, sizeof(s->end_reason), "captcha_token_refresh");
-            s->backoff_s = m->restart_backoff_s;
+            if (ran_s < 10.0) {
+                /* Fast code == 0 exit: back off exponentially with jitter up to 300s. */
+                double next_b = (s->backoff_s < m->restart_backoff_s)
+                                    ? m->restart_backoff_s
+                                    : s->backoff_s;
+                next_b *= 2.0;
+                if (next_b > 300.0) next_b = 300.0;
+                s->backoff_s = backoff_with_jitter(next_b, 300.0);
+            } else {
+                s->captcha_streak = 0;
+                s->backoff_s = m->restart_backoff_s;
+            }
         } else if (s->server_error[0]) {
             char ec[128];
             copy_str(ec, sizeof(ec), s->server_error);
@@ -1040,6 +1100,10 @@ static void *supervisor_main(void *arg) {
         int nfds = 0;
 
         int need_lobby_refresh = 0;
+        int need_rss_refresh = 0;
+        pid_t rss_pids[MAX_SLOTS];
+        uint64_t rss_vals[MAX_SLOTS];
+        int rss_slot_count = 0;
         double now = now_mono();
         pthread_mutex_lock(&m->mu);
         for (int i = 0; i < m->slot_count; i++) {
@@ -1054,7 +1118,28 @@ static void *supervisor_main(void *arg) {
                 need_lobby_refresh = 1;
             }
         }
+        if (now - m->last_rss_mono >= 3.0) {
+            need_rss_refresh = 1;
+            rss_slot_count = m->slot_count;
+            for (int i = 0; i < rss_slot_count; i++) rss_pids[i] = m->slots[i].pid;
+        }
         pthread_mutex_unlock(&m->mu);
+
+        if (need_rss_refresh && !m->stop_flag) {
+            uint64_t host_rss = read_proc_rss_kb(getpid());
+            for (int i = 0; i < rss_slot_count; i++) {
+                rss_vals[i] = (rss_pids[i] > 0) ? read_proc_rss_kb(rss_pids[i]) : 0;
+            }
+            pthread_mutex_lock(&m->mu);
+            m->host_rss_kb = host_rss;
+            for (int i = 0; i < rss_slot_count && i < m->slot_count; i++) {
+                if (rss_pids[i] > 0 && m->slots[i].pid == rss_pids[i]) {
+                    m->slots[i].rss_kb = rss_vals[i];
+                }
+            }
+            m->last_rss_mono = now_mono();
+            pthread_mutex_unlock(&m->mu);
+        }
 
         if (need_lobby_refresh && !m->stop_flag) {
             refresh_lobby_cache(m, now);
@@ -1144,13 +1229,12 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
     double uptime_s = now - m->start_mono;
     if (uptime_s < 0.001) uptime_s = 0.001;
 
-    uint64_t host_rss = read_proc_rss_kb(getpid());
+    uint64_t host_rss = m->host_rss_kb;
     uint64_t pool_rss = 0;
     int active = 0;
     for (int i = 0; i < m->slot_count; i++) {
         BotSlot *s = &m->slots[i];
         if (s->pid > 0) {
-            s->rss_kb = read_proc_rss_kb(s->pid);
             pool_rss += s->rss_kb;
             active++;
         }
@@ -1219,12 +1303,11 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
 }
 
 static size_t format_metrics_prom(KrunkbotsMod *m, char *out, size_t cap) {
-    uint64_t host_rss = read_proc_rss_kb(getpid());
+    uint64_t host_rss = m->host_rss_kb;
     uint64_t pool_rss = 0;
     int active = 0;
     for (int i = 0; i < m->slot_count; i++) {
         if (m->slots[i].pid > 0) {
-            m->slots[i].rss_kb = read_proc_rss_kb(m->slots[i].pid);
             pool_rss += m->slots[i].rss_kb;
             active++;
         }
@@ -1306,6 +1389,8 @@ static void *mod_init(const hw_app_host_ctx *host, char *err, size_t err_cap) {
     ensure_dir(m->out_dir);
     ensure_dir(m->state_dir);
     m->start_mono = now_mono();
+    m->host_rss_kb = read_proc_rss_kb(getpid());
+    m->last_rss_mono = m->start_mono;
     for (int i = 0; i < m->slot_count; i++) {
         m->slots[i].state = BOT_BACKOFF;
         /* 0.5s initial delay ensures holywisp --check-config exits cleanly without spawning. */

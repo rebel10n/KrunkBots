@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -82,9 +83,22 @@
  * bot that re-picks its egress but keeps its region gets handed the exact
  * same lobby again and is cut in exactly the same way. */
 static const char *const KR_REGION_ROTATION[] = {
-    "de-fra", "us-nj", "us-nj-mia", "us-tx", "us-ca-sv", "us-ca-sv2",
+    "us-ca-sv", "us-nj", "us-tx", "de-fra", "sgp", "brz", "jb-hnd", "au-syd", "as-mb", "me-bhn",
 };
 #define KR_REGION_ROTATION_N     ((int)(sizeof(KR_REGION_ROTATION) / sizeof(KR_REGION_ROTATION[0])))
+
+static const char *rotate_region(char *region, size_t region_cap) {
+    int cur = -1;
+    for (int i = 0; i < KR_REGION_ROTATION_N; i++) {
+        if (strcmp(region, KR_REGION_ROTATION[i]) == 0) {
+            cur = i;
+            break;
+        }
+    }
+    int next = (cur < 0) ? 0 : (cur + 1) % KR_REGION_ROTATION_N;
+    snprintf(region, region_cap, "%s", KR_REGION_ROTATION[next]);
+    return KR_REGION_ROTATION[next];
+}
 #define AHNUM_EXEMPT_WIRE "cptR"
 
 #define MAX_PEERS 64
@@ -1284,8 +1298,28 @@ static int start_tls(Transport *t, const char *sni) {
 /* WebSocket framing                                                   */
 /* ------------------------------------------------------------------ */
 
+static int g_ah_trace = -1;
+
 static void ws_mask(uint8_t *data, size_t len, const uint8_t mask[4]) {
-    for (size_t i = 0; i < len; i++) data[i] ^= mask[i & 3];
+    size_t i = 0;
+    uint32_t m32;
+    memcpy(&m32, mask, 4);
+    uint64_t m64 = ((uint64_t)m32 << 32) | (uint64_t)m32;
+    for (; i + 8 <= len; i += 8) {
+        uint64_t v;
+        memcpy(&v, data + i, 8);
+        v ^= m64;
+        memcpy(data + i, &v, 8);
+    }
+    for (; i + 4 <= len; i += 4) {
+        uint32_t v;
+        memcpy(&v, data + i, 4);
+        v ^= m32;
+        memcpy(data + i, &v, 4);
+    }
+    for (; i < len; i++) {
+        data[i] ^= mask[i & 3];
+    }
 }
 
 static int ws_send_frame(Transport *t, uint8_t opcode, const uint8_t *payload, size_t len) {
@@ -1359,10 +1393,9 @@ static int ws_read_exact(Transport *t, uint8_t *dst, size_t n, int budget_ms) {
     return 1;
 }
 
-/* Reads one frame. Returns 1 on a data frame (opcode in *out_opcode), 0 on
- * control/ignored, -1 on error, -2 on timeout. */
-static int ws_read_frame(Transport *t, uint8_t *out, size_t cap, size_t *out_len,
-                         uint8_t *out_opcode, int timeout_ms) {
+/* Reads one raw RFC 6455 frame. Returns 1 on success, -1 on error/EOF, -2 on timeout. */
+static int ws_read_single_frame(Transport *t, uint8_t *out, size_t cap, size_t *out_len,
+                                uint8_t *out_opcode, uint8_t *out_fin, int timeout_ms) {
     uint8_t b[2];
     int r = transport_read(t, b, 2, timeout_ms);
     if (r <= 0) return r == 0 ? -1 : r;
@@ -1373,7 +1406,6 @@ static int ws_read_frame(Transport *t, uint8_t *out, size_t cap, size_t *out_len
     uint8_t opcode = (uint8_t)(b[0] & 0x0f);
     uint8_t masked = (uint8_t)(b[1] & 0x80);
     uint64_t len = (uint64_t)(b[1] & 0x7f);
-    (void)fin;
     if (len == 126) {
         uint8_t x[2];
         if (ws_read_exact(t, x, 2, 1000) != 1) return -1;
@@ -1402,6 +1434,62 @@ static int ws_read_frame(Transport *t, uint8_t *out, size_t cap, size_t *out_len
     if (masked) ws_mask(out, (size_t)len, mask);
     *out_len = (size_t)len;
     *out_opcode = opcode;
+    *out_fin = fin;
+    return 1;
+}
+
+/* Reads one complete WS message, assembling RFC 6455 continuation frames
+ * (fin == 0 / opcode 0x00). Returns 1 on a message (opcode in *out_opcode),
+ * -1 on error/EOF, -2 on timeout or ignored orphan continuation. */
+static int ws_read_frame(Transport *t, uint8_t *out, size_t cap, size_t *out_len,
+                         uint8_t *out_opcode, int timeout_ms) {
+    uint8_t fin = 0, opcode = 0;
+    size_t flen = 0;
+    int r = ws_read_single_frame(t, out, cap, &flen, &opcode, &fin, timeout_ms);
+    if (r <= 0) return r;
+    if (fin && opcode != 0x00) {
+        *out_len = flen;
+        *out_opcode = opcode;
+        return 1;
+    }
+    if (opcode == 0x00) {
+        /* Orphan continuation frame without an active fragmented message. */
+        *out_len = 0;
+        *out_opcode = 0x00;
+        return -2;
+    }
+    if (opcode >= 0x08) {
+        *out_len = flen;
+        *out_opcode = opcode;
+        return 1;
+    }
+    uint8_t msg_opcode = opcode;
+    size_t total = flen;
+    while (!fin) {
+        uint8_t c_fin = 0, c_op = 0;
+        size_t c_len = 0;
+        int cr = ws_read_single_frame(t, out + total, cap - total, &c_len, &c_op, &c_fin, 1000);
+        if (cr <= 0) return -1;
+        if (c_op == 0x00) {
+            total += c_len;
+            fin = c_fin;
+        } else if (c_op == 0x09) {
+            size_t plen = c_len < 125 ? c_len : 125;
+            ws_send_control(t, 0x0A, out + total, plen);
+        } else if (c_op == 0x0A) {
+            /* Ignore interleaved pong while assembling fragments. */
+        } else if (c_op == 0x08) {
+            if (c_len > 0) memmove(out, out + total, c_len);
+            *out_len = c_len;
+            *out_opcode = 0x08;
+            return 1;
+        } else {
+            log_msg("ws unexpected opcode 0x%02x during continuation", c_op);
+            return -1;
+        }
+    }
+    *out_len = total;
+    *out_opcode = msg_opcode;
     return 1;
 }
 
@@ -1545,6 +1633,7 @@ typedef struct {
     int class_index;
     int self_sid;
     int self_sid_known;
+    int self_peer_idx;
     int self_dead;
     int killer_sid;
     double respawn_at;
@@ -1686,12 +1775,14 @@ typedef struct {
     /* ---- Real RTT / ping measurement (CLOCK_MONOTONIC) + live FPS ---- */
 #define RTT_RING_SZ 256
 #define RTT_SAMPLES_MAX 2048
+#define WS_PING_RING_SZ 4
     uint32_t input_sent_seq[RTT_RING_SZ];
     double input_sent_mono[RTT_RING_SZ];
     InputHist input_hist[64];
     uint32_t last_sent_seq;
-    double ws_ping_sent_mono;
     uint32_t ws_ping_token;
+    uint32_t ws_ping_tokens[WS_PING_RING_SZ];
+    double ws_ping_sent_monos[WS_PING_RING_SZ];
     double po_sent_mono;
     double ping_ms; /* latest real measured RTT in ms, -1.0 until measured */
     double rtt_min_ms;
@@ -1823,6 +1914,22 @@ static Peer *peer_by_sid(KrState *st, int32_t sid) {
     p->hp = 100;
     p->max_hp = 100;
     return p;
+}
+
+static Peer *self_peer(KrState *st) {
+    if (st->self_sid < 0) return NULL;
+    if (st->self_peer_idx >= 0 && st->self_peer_idx < st->peer_count &&
+        st->peers[st->self_peer_idx].sid == st->self_sid) {
+        return &st->peers[st->self_peer_idx];
+    }
+    for (int i = 0; i < st->peer_count; i++) {
+        if (st->peers[i].sid == st->self_sid) {
+            st->self_peer_idx = i;
+            return &st->peers[i];
+        }
+    }
+    st->self_peer_idx = -1;
+    return NULL;
 }
 
 /* Push one peer into the policy core's peer table (when c/kn_policy.c is
@@ -2023,19 +2130,26 @@ static int c2s_send_raw(KrState *st, Transport *t, const char *wire, const uint8
     if (len == 0) return -1;
     uint8_t trailer[2];
     ah_next(st, wire, trailer);
-    MpBuf b;
-    mp_buf_init(&b, (int)len + 8);
-    mp_put(&b, buf, len);
-    mp_put(&b, trailer, 2);
-    if (b.failed) {
-        mp_buf_free(&b);
-        return -1;
+    MpBuf *bp = &st->c2s_buf;
+    if (buf == bp->buf && bp->buf && len == bp->len) {
+        /* Caller already encoded into st->c2s_buf; append trailer in place. */
+        mp_put(bp, trailer, 2);
+    } else {
+        if (!bp->buf) {
+            mp_buf_init(bp, (len + 8 > 256) ? (len + 8) : 256);
+        } else {
+            bp->len = 0;
+            bp->failed = 0;
+        }
+        mp_put(bp, buf, len);
+        mp_put(bp, trailer, 2);
     }
-    int rc = ws_send_binary(t, b.buf, b.len);
-    if (getenv("KN_AH_TRACE")) {
+    if (bp->failed) return -1;
+    int rc = ws_send_binary(t, bp->buf, bp->len);
+    if (g_ah_trace < 0) g_ah_trace = (getenv("KN_AH_TRACE") != NULL) ? 1 : 0;
+    if (g_ah_trace) {
         log_msg("AHTRAIL wire=%-4s trailer=%02x%02x", wire, trailer[0], trailer[1]);
     }
-    mp_buf_free(&b);
     if (rc == 0) st->c2s_total++;
     return rc;
 }
@@ -2300,23 +2414,23 @@ static int build_enter_payload(MpBuf *out, int class_index, const char *name) {
 
 /* Send the ENTER_GAME payload on the wire. */
 static int c2s_send_enter(KrState *st, Transport *t, int class_index, const char *name) {
-    MpBuf tb;
-    mp_buf_init(&tb, 512);
-    int n = build_enter_payload(&tb, class_index, name);
-    if (n < 0) {
-        mp_buf_free(&tb);
-        return -1;
+    MpBuf *tb = &st->c2s_buf;
+    if (!tb->buf) {
+        mp_buf_init(tb, 512);
+    } else {
+        tb->len = 0;
+        tb->failed = 0;
     }
+    int n = build_enter_payload(tb, class_index, name);
+    if (n < 0 || tb->failed) return -1;
     if (getenv("KN_TRACE_EN")) {
         /* Dump the msgpack bytes of the enter payload so they can be diffed
          * byte for byte against the shipped client. */
         fprintf(stderr, "EN_BYTES ");
-        for (size_t i = 0; i < tb.len; i++) fprintf(stderr, "%02x", tb.buf[i]);
+        for (size_t i = 0; i < tb->len; i++) fprintf(stderr, "%02x", tb->buf[i]);
         fprintf(stderr, "\n");
     }
-    int rc = c2s_send_raw(st, t, "en", tb.buf, tb.len);
-    mp_buf_free(&tb);
-    return rc;
+    return c2s_send_raw(st, t, "en", tb->buf, tb->len);
 }
 
 /* C2S "q" (input window), shipped Format A:
@@ -2349,8 +2463,13 @@ static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
      * crates/kr-connect/src/wire.rs:368-383 (MP_MAP takes 2*nch key/val slots):
      *   4 = move_dir, 5 = shoot, 6 = ads, 7 = jump, 8 = reload, 9 = crouch,
      *   10 = scroll, 11 = weapon_swap, 12 = slowdown, 13 = reset, 14 = interact */
-    static const char *keys[11] = {"0-4",  "0-5",  "0-6",  "0-7",  "0-8", "0-9",
-                                   "0-10", "0-11", "0-12", "0-13", "0-14"};
+    static const struct {
+        const char *p;
+        size_t len;
+    } keys[11] = {
+        {"0-4", 3},  {"0-5", 3},  {"0-6", 3},  {"0-7", 3},  {"0-8", 3},  {"0-9", 3},
+        {"0-10", 4}, {"0-11", 4}, {"0-12", 4}, {"0-13", 4}, {"0-14", 4},
+    };
     const int64_t vals[11] = {move_dir,
                               shoot ? 1 : 0,
                               ads ? 1 : 0,
@@ -2367,8 +2486,8 @@ static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
     size_t nch = 11;
     for (size_t i = 0; i < nch; i++) {
         changes[2 * i].kind = MP_STR;
-        changes[2 * i].v.s.p = keys[i];
-        changes[2 * i].v.s.len = strlen(keys[i]);
+        changes[2 * i].v.s.p = keys[i].p;
+        changes[2 * i].v.s.len = keys[i].len;
         changes[2 * i + 1].kind = MP_INT;
         changes[2 * i + 1].v.i = vals[i];
     }
@@ -2500,7 +2619,7 @@ static void ctrl_sock_close(KrState *st) {
 }
 
 static void ctrl_seed_angles(KrState *st) {
-    Peer *self = (st->self_sid >= 0) ? peer_by_sid(st, st->self_sid) : NULL;
+    Peer *self = self_peer(st);
     if (self && self->seen) {
         st->manual_yaw = isfinite(self->yaw) ? self->yaw : 0.0;
         st->manual_pitch = isfinite(self->pitch) ? self->pitch : 0.0;
@@ -2850,12 +2969,8 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
         {
             const Peer *sp = p;
             if (st->self_sid_known && st->self_sid > 0) {
-                for (int i = 0; i < MAX_PEERS; i++) {
-                    if (st->peers[i].seen && st->peers[i].sid == st->self_sid) {
-                        sp = &st->peers[i];
-                        break;
-                    }
-                }
+                const Peer *found = self_peer(st);
+                if (found && found->seen) sp = found;
             }
             buf_appendf(
                 line, sizeof(line), &off,
@@ -3300,6 +3415,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 if (st->self_socket_id[0] && sock[0] && strcmp(sock, st->self_socket_id) == 0) {
                     st->self_sid = sid;
                     st->self_sid_known = 1;
+                    st->self_peer_idx = (int)(p - st->peers);
                     st->entered_game = 1;
                     if (p->hp > 0) {
                         st->self_dead = 0;
@@ -3478,7 +3594,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 st->server_ping_ms = (int64_t)llround(sync_ping);
                 record_rtt_sample(st, sync_ping);
             }
-            Peer *p = peer_by_sid(st, st->self_sid);
+            Peer *p = self_peer(st);
+            if (!p) p = peer_by_sid(st, st->self_sid);
             if (p) {
                 /* SYNC_PLAYER is a FLAT array of 26 scalars:
                  * 0=inputSN 1=ping 2=x 3=y 4=z 5=velY 6=velX 7=velZ 8=yaw
@@ -3812,7 +3929,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         st->self_dead = 0;
         st->round_ended = 0;
         if (st->self_sid >= 0) {
-            Peer *me = peer_by_sid(st, st->self_sid);
+            Peer *me = self_peer(st);
+            if (!me) me = peer_by_sid(st, st->self_sid);
             if (me && me->hp <= 0) {
                 me->hp = me->max_hp > 0 ? me->max_hp : 100;
                 policy_feed_peer(st, me);
@@ -3919,6 +4037,11 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         int32_t sid = (int32_t)mp_num(ARG(0), -1);
         for (int i = 0; i < st->peer_count; i++) {
             if (st->peers[i].sid == sid) {
+                if (i == st->self_peer_idx) {
+                    st->self_peer_idx = -1;
+                } else if (i < st->self_peer_idx) {
+                    st->self_peer_idx--;
+                }
                 memmove(&st->peers[i], &st->peers[i + 1],
                         (size_t)(st->peer_count - i - 1) * sizeof(Peer));
                 st->peer_count--;
@@ -3962,7 +4085,7 @@ typedef struct {
 
 /* Extra request headers, "Key: Value\r\n" each, already CRLF terminated. */
 typedef struct {
-    char buf[1024];
+    char buf[8192];
     size_t len;
 } HttpExtraHeaders;
 
@@ -4070,7 +4193,7 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
             t.fd = tcp_connect(proxy_host, proxy_port, 10);
             if (t.fd < 0) return -1;
         }
-        char req[2048];
+        char req[10240];
         int n = snprintf(req, sizeof(req),
                          "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: kn_krunker/1\r\n"
                          "Accept: application/json\r\n",
@@ -4120,7 +4243,7 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
                 return -1;
             }
         }
-        char req[2048];
+        char req[10240];
         int n = snprintf(req, sizeof(req),
                          "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: kn_krunker/1\r\n"
                          "Accept: application/json\r\n",
@@ -4238,17 +4361,17 @@ static int http_post_json(const char *url, const char *proxy_url, const char *bo
             snprintf(proxy_host, sizeof(proxy_host), "%s", hp);
             proxy_port = 80;
         }
-        t.fd = tcp_connect(proxy_host, proxy_port, 10);
-        if (t.fd < 0) return -1;
         if (use_tls) {
             char peer[320];
-            close(t.fd);
             t.fd = http_connect(proxy_url, host, port, peer, sizeof(peer));
             if (t.fd < 0) return -1;
             if (start_tls(&t, host) != 0) {
                 close(t.fd);
                 return -1;
             }
+        } else {
+            t.fd = tcp_connect(proxy_host, proxy_port, 10);
+            if (t.fd < 0) return -1;
         }
     } else {
         t.fd = tcp_connect(host, port, 10);
@@ -4354,9 +4477,328 @@ static int json_str(const char *json, const char *key, char *out, size_t cap) {
     return 0;
 }
 
+/* Extract a JSON integer field value: "key":123 -> *out = 123. */
+static int json_int(const char *json, const char *key, int *out) {
+    char pat[128];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return -1;
+    p += strlen(pat);
+    while (*p == ' ' || *p == '\t' || *p == ':') p++;
+    if (!(*p == '-' || isdigit((unsigned char)*p))) return -1;
+    char *endp = NULL;
+    long v = strtol(p, &endp, 10);
+    if (endp == p) return -1;
+    *out = (int)v;
+    return 0;
+}
+
+#define KR_FALLBACK_VERSION_ID "0QqL4WfzFekBNWPZM9Pkjy5yhF6y0ZOP"
+#define KR_CLIENT_UA                                                                               \
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "                      \
+    "Chrome/131.0.0.0 Safari/537.36"
+
+typedef struct {
+    int loaded;
+    int used_fallback;
+    char version_id[128];
+    char client_build[64];
+    char client_version[32];
+    char client_key[128];
+    char bundle_url[256];
+} KrClientMeta;
+
+static KrClientMeta g_client_meta;
+
+typedef struct {
+    char game_id[128];
+    char host[256];
+    int port;
+    int ws_port;
+    char path[256];
+    char client_key[128];
+    char access_token[2048];
+} KrLobbyMeta;
+
+/* Dynamic-buffer HTTP GET used for client HTML/JS bundles and matchmaker
+ * game-list payloads that exceed the 4 KB fixed HttpResp buffer. */
+static int http_get_dyn(const char *url, const char *proxy_url, const char *cookie,
+                        char **out_body, size_t *out_len, int *out_status, size_t max_bytes) {
+    if (!url || !out_body || !out_status) return -1;
+    *out_body = NULL;
+    *out_status = 0;
+    if (out_len) *out_len = 0;
+
+    char host[256], path[1024];
+    int port = 0;
+    int use_tls = 0;
+    const char *rest = url;
+    if (strncmp(rest, "http://", 7) == 0) {
+        rest += 7;
+    } else if (strncmp(rest, "https://", 8) == 0) {
+        rest += 8;
+        use_tls = 1;
+    } else {
+        return -1;
+    }
+    const char *slash = strchr(rest, '/');
+    const char *hostend = slash ? slash : rest + strlen(rest);
+    const char *colon = NULL;
+    for (const char *p = rest; p < hostend; p++) {
+        if (*p == ':') colon = p;
+    }
+    size_t hn = colon ? (size_t)(colon - rest) : (size_t)(hostend - rest);
+    if (hn >= sizeof(host)) hn = sizeof(host) - 1;
+    memcpy(host, rest, hn);
+    host[hn] = '\0';
+    if (colon) port = atoi(colon + 1);
+    if (!slash)
+        snprintf(path, sizeof(path), "/");
+    else
+        snprintf(path, sizeof(path), "%s", slash);
+    if (port <= 0) port = use_tls ? 443 : 80;
+
+    Transport t;
+    memset(&t, 0, sizeof(t));
+    if (proxy_url && *proxy_url) {
+        char peer[320];
+        t.fd = http_connect(proxy_url, host, port, peer, sizeof(peer));
+    } else {
+        t.fd = tcp_connect(host, port, 10);
+    }
+    if (t.fd < 0) return -1;
+    if (use_tls && start_tls(&t, host) != 0) {
+        ssl_close(&t);
+        close(t.fd);
+        return -1;
+    }
+
+    char req[8192];
+    char cookie_hdr[4200];
+    cookie_hdr[0] = '\0';
+    if (cookie && *cookie) {
+        snprintf(cookie_hdr, sizeof(cookie_hdr), "Cookie: %s\r\n", cookie);
+    }
+    int n = snprintf(req, sizeof(req),
+                     "GET %s HTTP/1.1\r\n"
+                     "Host: %s\r\n"
+                     "User-Agent: %s\r\n"
+                     "Accept: */*\r\n"
+                     "Accept-Encoding: identity\r\n"
+                     "%s"
+                     "Connection: close\r\n\r\n",
+                     path, host, KR_CLIENT_UA, cookie_hdr);
+    if (n <= 0 || (size_t)n >= sizeof(req) ||
+        transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+        ssl_close(&t);
+        close(t.fd);
+        return -1;
+    }
+
+    size_t cap = 16384;
+    if (cap > max_bytes + 1) cap = max_bytes + 1;
+    char *raw = (char *)malloc(cap);
+    if (!raw) {
+        ssl_close(&t);
+        close(t.fd);
+        return -1;
+    }
+    size_t len = 0;
+    uint8_t chunk[8192];
+    int r;
+    while ((r = transport_read(&t, chunk, sizeof(chunk), 10000)) > 0) {
+        if (len + (size_t)r + 1 > cap) {
+            size_t ncap = cap * 2;
+            if (ncap > max_bytes + 1) ncap = max_bytes + 1;
+            if (ncap <= len + 1) break;
+            char *nb = (char *)realloc(raw, ncap);
+            if (!nb) break;
+            raw = nb;
+            cap = ncap;
+        }
+        size_t take = (size_t)r;
+        if (len + take + 1 > cap) take = cap - len - 1;
+        memcpy(raw + len, chunk, take);
+        len += take;
+        if (len + 1 >= max_bytes + 1) break;
+    }
+    raw[len] = '\0';
+    ssl_close(&t);
+    close(t.fd);
+
+    char *hdr_end = strstr(raw, "\r\n\r\n");
+    if (!hdr_end) {
+        free(raw);
+        return -1;
+    }
+    *out_status = atoi(raw + 9);
+    char *body = hdr_end + 4;
+    size_t blen = len - (size_t)(body - raw);
+    memmove(raw, body, blen + 1);
+    *out_body = raw;
+    if (out_len) *out_len = blen;
+    return 0;
+}
+
+/* Extract build tag, version string, and main JS bundle URL from krunker.io HTML. */
+static void kr_extract_html_meta(const char *html, char *out_build, size_t build_cap,
+                                 char *out_ver, size_t ver_cap, char *out_bundle,
+                                 size_t bundle_cap) {
+    if (out_build && build_cap) out_build[0] = '\0';
+    if (out_ver && ver_cap) out_ver[0] = '\0';
+    if (out_bundle && bundle_cap) out_bundle[0] = '\0';
+    if (!html) return;
+
+    if (out_build && build_cap) {
+        const char *b = strstr(html, "build=");
+        if (b) {
+            b += 6;
+            size_t n = 0;
+            while (b[n] && (isalnum((unsigned char)b[n]) || b[n] == '_' || b[n] == '-') &&
+                   n + 1 < build_cap) {
+                out_build[n] = b[n];
+                n++;
+            }
+            out_build[n] = '\0';
+        }
+    }
+    if (out_ver && ver_cap) {
+        const char *v = strstr(html, "version=\"");
+        if (v) {
+            v += 9;
+            size_t n = 0;
+            while (v[n] && v[n] != '"' && n + 1 < ver_cap) {
+                if (!isalnum((unsigned char)v[n]) && v[n] != '.' && v[n] != '-') {
+                    n = 0;
+                    break;
+                }
+                out_ver[n] = v[n];
+                n++;
+            }
+            out_ver[n] = '\0';
+        }
+    }
+    if (out_bundle && bundle_cap) {
+        const char *s = strstr(html, "src=\"./static/index-");
+        if (!s) s = strstr(html, "src=\"/static/index-");
+        if (s) {
+            s += 5;
+            const char *end = strchr(s, '"');
+            if (end) {
+                size_t slen = (size_t)(end - s);
+                if (strncmp(s, "./", 2) == 0) {
+                    s += 1;
+                    slen -= 1;
+                }
+                if (slen > 0 && slen < bundle_cap - 24) {
+                    snprintf(out_bundle, bundle_cap, "https://krunker.io%.*s", (int)slen, s);
+                }
+            }
+        }
+    }
+}
+
+/* Extract the live matchmaker version id ("v":"<32-char>") from /game-list JSON. */
+static int kr_extract_version_from_gamelist(const char *json, char *out_v, size_t cap) {
+    if (!json || !out_v || cap < 8) return -1;
+    out_v[0] = '\0';
+    const char *p = json;
+    while ((p = strstr(p, "\"v\":\"")) != NULL) {
+        p += 5;
+        const char *e = strchr(p, '"');
+        if (!e) break;
+        size_t n = (size_t)(e - p);
+        if (n >= 16 && n < cap) {
+            int ok = 1;
+            for (size_t i = 0; i < n; i++) {
+                if (!isalnum((unsigned char)p[i]) && p[i] != '_' && p[i] != '-') {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (ok) {
+                memcpy(out_v, p, n);
+                out_v[n] = '\0';
+                return 0;
+            }
+        }
+        p = e + 1;
+    }
+    return -1;
+}
+
+/* Parse lobby metadata from a seek-game HTTP 200 JSON response. */
+static int kr_parse_seek_lobby_meta(const char *body, KrLobbyMeta *meta) {
+    if (!body || !meta) return -1;
+    memset(meta, 0, sizeof(*meta));
+    snprintf(meta->path, sizeof(meta->path), "/ws");
+    if (json_str(body, "gameId", meta->game_id, sizeof(meta->game_id)) != 0) return -1;
+    (void)json_str(body, "host", meta->host, sizeof(meta->host));
+    (void)json_int(body, "port", &meta->port);
+    (void)json_int(body, "wsPort", &meta->ws_port);
+    char pbuf[256];
+    if (json_str(body, "wsPath", pbuf, sizeof(pbuf)) == 0 && pbuf[0]) {
+        snprintf(meta->path, sizeof(meta->path), "%s%.254s", pbuf[0] == '/' ? "" : "/", pbuf);
+    } else if (json_str(body, "path", pbuf, sizeof(pbuf)) == 0 && pbuf[0]) {
+        snprintf(meta->path, sizeof(meta->path), "%s%.254s", pbuf[0] == '/' ? "" : "/", pbuf);
+    }
+    if (json_str(body, "clientKey", meta->client_key, sizeof(meta->client_key)) != 0 ||
+        !meta->client_key[0]) {
+        (void)json_str(body, "clientId", meta->client_key, sizeof(meta->client_key));
+    }
+    if (json_str(body, "accessToken", meta->access_token, sizeof(meta->access_token)) != 0 ||
+        !meta->access_token[0]) {
+        (void)json_str(body, "at", meta->access_token, sizeof(meta->access_token));
+    }
+    return 0;
+}
+
+/* Build the wss:// URL and path/query from seek-game lobby metadata.
+ * The matchmaker's "port" field (3000) is the game port, while the lobby
+ * WebSocket listens on 443 unless wsPort or port_override is specified. */
+static void kr_build_ws_url_from_lobby(const KrLobbyMeta *meta, const char *fallback_access_token,
+                                       int port_override, char *out_ws_url, size_t ws_url_cap,
+                                       char *out_host, size_t host_cap, int *out_port,
+                                       char *out_path, size_t path_cap) {
+    int port = 443;
+    if (port_override > 0)
+        port = port_override;
+    else if (meta->ws_port > 0)
+        port = meta->ws_port;
+    const char *ck = meta->client_key[0] ? meta->client_key
+                                         : (g_client_meta.client_key[0] ? g_client_meta.client_key
+                                                                        : "");
+    const char *at = meta->access_token[0] ? meta->access_token
+                                           : (fallback_access_token ? fallback_access_token : "");
+    const char *base_path = meta->path[0] ? meta->path : "/ws";
+    char gq[256], cq[256], aq[4096];
+    url_encode(meta->game_id, gq, sizeof(gq));
+    url_encode(ck, cq, sizeof(cq));
+    url_encode(at, aq, sizeof(aq));
+
+    snprintf(out_host, host_cap, "%s", meta->host);
+    *out_port = port;
+    if (strchr(base_path, '?') != NULL) {
+        snprintf(out_path, path_cap, "%s&gameId=%s&clientKey=%s&at=%s&luau=2", base_path, gq, cq,
+                 aq);
+    } else {
+        snprintf(out_path, path_cap, "%s?gameId=%s&clientKey=%s&at=%s&luau=2", base_path, gq, cq,
+                 aq);
+    }
+    snprintf(out_ws_url, ws_url_cap, "wss://%s:%d%s", meta->host, port, out_path);
+}
+
 /* ------------------------------------------------------------------ */
 /* Session                                                             */
 /* ------------------------------------------------------------------ */
+
+/* Which values the operator gave on the command line. A session file
+ * reload must not overwrite those, but it must overwrite the tokens the
+ * file carries, because those rotate and go stale. */
+#define KR_CLI_SET_ACCESS_TOKEN (1u << 0)
+#define KR_CLI_SET_VALIDATION_TOKEN (1u << 1)
+#define KR_CLI_SET_DATA_QUERY (1u << 2)
+#define KR_CLI_SET_REGION (1u << 3)
 
 typedef struct {
     const char *ws_url;
@@ -4368,6 +4810,10 @@ typedef struct {
      * egress IP. The pool then treats that egress as failed and re-picks a
      * different one instead of retrying the same gated IP. */
     int captcha_gated;
+    int captcha_gate_count;
+    int token_refresh_rate_limited;
+    int64_t next_retry_after_ms;
+    char last_seek_error_body[1024];
     const char *name;
     const char *summary_out;
     const char *title;
@@ -4381,6 +4827,9 @@ typedef struct {
     char access_token[2048];
     char validation_token[4096];
     char data_query[128];
+    char client_version_id[128];
+    char client_build[64];
+    int client_meta_fallback;
     int matchmaker_port_override;
     int generate_token;
     int anonymous_login;
@@ -4418,6 +4867,19 @@ typedef struct {
     int last_self_sid;
     int last_peer_count;
     uint64_t last_shard_records;
+    /* Session file (--session-file PATH, default kn_session.env when readable). */
+    char session_file[512];
+    int session_file_explicit;
+    int session_loaded;
+    char session_cookie[4096];
+    char matchmaker_cookie[4096];
+    char session_client_key[128];
+    char egress_hint[64];
+    /* Command line precedence, see the KR_CLI_SET_* masks above. */
+    unsigned cli_set_mask;
+    /* --dry-run: prove the matchmaker requests work with the session
+     * values, without opening the game WebSocket and joining no lobby. */
+    int dry_run;
     /* Diagnostic ablation flags for hypothesis testing. */
     int no_input;
     int no_heartbeat;
@@ -4433,16 +4895,35 @@ typedef struct {
  * The schema NAME lives here as the string "c11_krunker_v3". The rows keep
  * "schema_version": 2 as an INT, because python/compile_dataset.py rejects
  * any row whose schema_version is not the integer 2. */
+static void fprint_json_str(FILE *fp, const char *src) {
+    char esc[2048];
+    json_escape_ascii(src ? src : "", esc, sizeof(esc));
+    fputc('"', fp);
+    fputs(esc, fp);
+    fputc('"', fp);
+}
+
 static void write_match_header(const KrConfig *cfg, KrState *st, const char *shard_path,
                                const char *game_id) {
     char header_path[1300];
-    const char *dot = strrchr(shard_path, '.');
-    if (dot && (size_t)(dot - shard_path) < sizeof(header_path) - 32) {
-        size_t base = (size_t)(dot - shard_path);
-        memcpy(header_path, shard_path, base);
-        snprintf(header_path + base, sizeof(header_path) - base, ".header.json");
+    if (!shard_path || !shard_path[0]) {
+        if (cfg->summary_out && *cfg->summary_out) {
+            snprintf(header_path, sizeof(header_path), "%s.header.json", cfg->summary_out);
+        } else if (cfg->out_dir && *cfg->out_dir) {
+            snprintf(header_path, sizeof(header_path), "%s/summary_krunker.header.json",
+                     cfg->out_dir);
+        } else {
+            snprintf(header_path, sizeof(header_path), "summary_krunker.header.json");
+        }
     } else {
-        snprintf(header_path, sizeof(header_path), "%s.header.json", shard_path);
+        const char *dot = strrchr(shard_path, '.');
+        if (dot && (size_t)(dot - shard_path) < sizeof(header_path) - 32) {
+            size_t base = (size_t)(dot - shard_path);
+            memcpy(header_path, shard_path, base);
+            snprintf(header_path + base, sizeof(header_path) - base, ".header.json");
+        } else {
+            snprintf(header_path, sizeof(header_path), "%s.header.json", shard_path);
+        }
     }
 
     FILE *fp = fopen(header_path, "wb");
@@ -4453,30 +4934,33 @@ static void write_match_header(const KrConfig *cfg, KrState *st, const char *sha
     fprintf(fp, "{\n");
     fprintf(fp, "  \"schema\": \"c11_krunker_v3\",\n");
     fprintf(fp, "  \"schema_version\": %d,\n", SHARD_SCHEMA_VERSION);
-    fprintf(fp, "  \"title\": \"%s\",\n", cfg->title);
+    fprintf(fp, "  \"title\": "); fprint_json_str(fp, cfg->title); fprintf(fp, ",\n");
     fprintf(fp, "  \"profile_id\": %d,\n", cfg->profile_id);
-    fprintf(fp, "  \"match_id\": \"%s\",\n", st->match_id);
-    fprintf(fp, "  \"game_id\": \"%s\",\n", game_id ? game_id : "");
-    fprintf(fp, "  \"target_game_id\": \"%s\",\n",
-            cfg->target_game_id[0] ? cfg->target_game_id : (game_id ? game_id : ""));
-    fprintf(fp, "  \"round_id\": \"%s\",\n", st->round_id);
-    fprintf(fp, "  \"room_id\": \"%s\",\n", st->room_id);
-    fprintf(fp, "  \"room\": \"%s\",\n", st->room_id);
+    fprintf(fp, "  \"match_id\": "); fprint_json_str(fp, st->match_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"game_id\": "); fprint_json_str(fp, game_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"target_game_id\": ");
+    fprint_json_str(fp, cfg->target_game_id[0] ? cfg->target_game_id : (game_id ? game_id : ""));
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"round_id\": "); fprint_json_str(fp, st->round_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"room_id\": "); fprint_json_str(fp, st->room_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"room\": "); fprint_json_str(fp, st->room_id); fprintf(fp, ",\n");
     fprintf(fp, "  \"session_index\": %d,\n", cfg->session_index > 0 ? cfg->session_index : 1);
     fprintf(fp, "  \"room_occupancy_ms\": %lld,\n",
             (long long)(cfg->room_occupancy_ms + st->span_ms));
     fprintf(fp, "  \"sticky_fallback\": %s,\n", cfg->sticky_fallback ? "true" : "false");
-    fprintf(fp, "  \"sticky_fallback_reason\": \"%s\",\n", cfg->sticky_fallback_reason);
-    fprintf(fp, "  \"end_reason\": \"%s\",\n", st->end_reason);
+    fprintf(fp, "  \"sticky_fallback_reason\": ");
+    fprint_json_str(fp, cfg->sticky_fallback_reason);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"end_reason\": "); fprint_json_str(fp, st->end_reason); fprintf(fp, ",\n");
     fprintf(fp, "  \"map_index\": %d,\n", st->map_index);
-    fprintf(fp, "  \"map_name\": \"%s\",\n", st->map_name);
-    fprintf(fp, "  \"region\": \"%s\",\n", cfg->region);
-    fprintf(fp, "  \"shard_path\": \"%s\",\n", shard_path);
-    fprintf(fp, "  \"session_nonce\": \"%s\",\n", st->session_nonce);
-    fprintf(fp, "  \"egress\": \"%s\",\n", cfg->selected_egress);
-    fprintf(fp, "  \"proxy\": \"%s\",\n", cfg->selected_proxy);
-    fprintf(fp, "  \"started_utc\": \"%s\",\n", st->started_utc);
-    fprintf(fp, "  \"ended_utc\": \"%s\",\n", st->ended_utc);
+    fprintf(fp, "  \"map_name\": "); fprint_json_str(fp, st->map_name); fprintf(fp, ",\n");
+    fprintf(fp, "  \"region\": "); fprint_json_str(fp, cfg->region); fprintf(fp, ",\n");
+    fprintf(fp, "  \"shard_path\": "); fprint_json_str(fp, shard_path); fprintf(fp, ",\n");
+    fprintf(fp, "  \"session_nonce\": "); fprint_json_str(fp, st->session_nonce); fprintf(fp, ",\n");
+    fprintf(fp, "  \"egress\": "); fprint_json_str(fp, cfg->selected_egress); fprintf(fp, ",\n");
+    fprintf(fp, "  \"proxy\": "); fprint_json_str(fp, cfg->selected_proxy); fprintf(fp, ",\n");
+    fprintf(fp, "  \"started_utc\": "); fprint_json_str(fp, st->started_utc); fprintf(fp, ",\n");
+    fprintf(fp, "  \"ended_utc\": "); fprint_json_str(fp, st->ended_utc); fprintf(fp, ",\n");
     fprintf(fp, "  \"self_sid\": %d,\n", st->self_sid);
     fprintf(fp, "  \"ticks\": %lld,\n", st->tick);
     fprintf(fp, "  \"s2c_frames\": %llu,\n", (unsigned long long)st->s2c_total);
@@ -4485,8 +4969,22 @@ static void write_match_header(const KrConfig *cfg, KrState *st, const char *sha
     fprintf(fp, "  \"unknown_frames\": %llu,\n", (unsigned long long)st->unknown_frames);
     fprintf(fp, "  \"events_total\": %llu,\n", (unsigned long long)st->events_total);
     fprintf(fp, "  \"span_ms\": %lld,\n", (long long)st->span_ms);
-    fprintf(fp, "  \"server_error\": \"%s\",\n", st->server_error);
+    fprintf(fp, "  \"server_error\": "); fprint_json_str(fp, st->server_error); fprintf(fp, ",\n");
     fprintf(fp, "  \"server_error_count\": %llu,\n", (unsigned long long)st->server_error_count);
+    fprintf(fp, "  \"captcha_gated\": %s,\n", cfg->captcha_gated ? "true" : "false");
+    fprintf(fp, "  \"captcha_gate_count\": %d,\n", cfg->captcha_gate_count);
+    fprintf(fp, "  \"token_refresh_rate_limited\": %s,\n",
+            cfg->token_refresh_rate_limited ? "true" : "false");
+    fprintf(fp, "  \"seek_error_body\": ");
+    fprint_json_str(fp, cfg->last_seek_error_body);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_version_id\": ");
+    fprint_json_str(fp, cfg->client_version_id);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_build\": ");
+    fprint_json_str(fp, cfg->client_build);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_meta_fallback\": %s,\n", cfg->client_meta_fallback ? "true" : "false");
     fprintf(fp, "  \"roster\": [");
     int first = 1;
     for (int i = 0; i < MAX_PEERS; i++) {
@@ -4520,36 +5018,39 @@ static void write_summary(const KrConfig *cfg, KrState *st, const char *shard_pa
     }
     fprintf(fp, "{\n");
     fprintf(fp, "  \"schema_version\": %d,\n", SHARD_SCHEMA_VERSION);
-    fprintf(fp, "  \"title\": \"%s\",\n", cfg->title);
+    fprintf(fp, "  \"title\": "); fprint_json_str(fp, cfg->title); fprintf(fp, ",\n");
     fprintf(fp, "  \"profile_id\": %d,\n", cfg->profile_id);
-    fprintf(fp, "  \"ws_url\": \"%s\",\n", ws_url);
-    fprintf(fp, "  \"game_id\": \"%s\",\n", game_id);
-    fprintf(fp, "  \"target_game_id\": \"%s\",\n",
-            cfg->target_game_id[0] ? cfg->target_game_id : (game_id ? game_id : ""));
-    fprintf(fp, "  \"match_id\": \"%s\",\n", st->match_id);
-    fprintf(fp, "  \"round_id\": \"%s\",\n", st->round_id);
-    fprintf(fp, "  \"room_id\": \"%s\",\n", st->room_id);
-    fprintf(fp, "  \"room\": \"%s\",\n", st->room_id);
+    fprintf(fp, "  \"ws_url\": "); fprint_json_str(fp, ws_url); fprintf(fp, ",\n");
+    fprintf(fp, "  \"game_id\": "); fprint_json_str(fp, game_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"target_game_id\": ");
+    fprint_json_str(fp, cfg->target_game_id[0] ? cfg->target_game_id : (game_id ? game_id : ""));
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"match_id\": "); fprint_json_str(fp, st->match_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"round_id\": "); fprint_json_str(fp, st->round_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"room_id\": "); fprint_json_str(fp, st->room_id); fprintf(fp, ",\n");
+    fprintf(fp, "  \"room\": "); fprint_json_str(fp, st->room_id); fprintf(fp, ",\n");
     fprintf(fp, "  \"map_index\": %d,\n", st->map_index);
-    fprintf(fp, "  \"map_name\": \"%s\",\n", st->map_name);
-    fprintf(fp, "  \"region\": \"%s\",\n", cfg->region);
+    fprintf(fp, "  \"map_name\": "); fprint_json_str(fp, st->map_name); fprintf(fp, ",\n");
+    fprintf(fp, "  \"region\": "); fprint_json_str(fp, cfg->region); fprintf(fp, ",\n");
     fprintf(fp, "  \"session_index\": %d,\n", cfg->session_index > 0 ? cfg->session_index : 1);
     fprintf(fp, "  \"span_ms\": %lld,\n", (long long)st->span_ms);
     fprintf(fp, "  \"room_occupancy_ms\": %lld,\n",
             (long long)(cfg->room_occupancy_ms + st->span_ms));
-    fprintf(fp, "  \"end_reason\": \"%s\",\n", st->end_reason);
-    fprintf(fp, "  \"server_error\": \"%s\",\n", st->server_error);
+    fprintf(fp, "  \"end_reason\": "); fprint_json_str(fp, st->end_reason); fprintf(fp, ",\n");
+    fprintf(fp, "  \"server_error\": "); fprint_json_str(fp, st->server_error); fprintf(fp, ",\n");
     fprintf(fp, "  \"sticky_fallback\": %s,\n", cfg->sticky_fallback ? "true" : "false");
-    fprintf(fp, "  \"sticky_fallback_reason\": \"%s\",\n", cfg->sticky_fallback_reason);
-    fprintf(fp, "  \"shard_path\": \"%s\",\n", shard_path);
+    fprintf(fp, "  \"sticky_fallback_reason\": ");
+    fprint_json_str(fp, cfg->sticky_fallback_reason);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"shard_path\": "); fprint_json_str(fp, shard_path); fprintf(fp, ",\n");
     fprintf(fp, "  \"shard_bytes\": %zu,\n", st->shard.bytes);
     fprintf(fp, "  \"shard_records\": %llu,\n", (unsigned long long)st->shard.records);
     fprintf(fp, "  \"dropped_samples\": %llu,\n", (unsigned long long)st->shard.dropped);
     fprintf(fp, "  \"first_t_ms\": %lld,\n", (long long)st->first_t_ms);
     fprintf(fp, "  \"last_t_ms\": %lld,\n", (long long)st->last_t_ms);
-    fprintf(fp, "  \"peer_addr\": \"%s\",\n", peer_addr ? peer_addr : "");
-    fprintf(fp, "  \"local_addr\": \"%s\",\n", st->local_addr);
-    fprintf(fp, "  \"self_socket_id\": \"%s\",\n", st->self_socket_id);
+    fprintf(fp, "  \"peer_addr\": "); fprint_json_str(fp, peer_addr); fprintf(fp, ",\n");
+    fprintf(fp, "  \"local_addr\": "); fprint_json_str(fp, st->local_addr); fprintf(fp, ",\n");
+    fprintf(fp, "  \"self_socket_id\": "); fprint_json_str(fp, st->self_socket_id); fprintf(fp, ",\n");
     fprintf(fp, "  \"self_sid\": %d,\n", st->self_sid);
     fprintf(fp, "  \"peer_count\": %d,\n", st->peer_count);
     fprintf(fp, "  \"s2c_frames\": %llu,\n", (unsigned long long)st->s2c_total);
@@ -4573,10 +5074,25 @@ static void write_summary(const KrConfig *cfg, KrState *st, const char *shard_pa
         fprintf(fp, "  \"server_ping_ms\": %lld,\n", (long long)st->server_ping_ms);
         fprintf(fp, "  \"fps\": %.1f,\n", st->fps);
     }
-    fprintf(fp, "  \"session_nonce\": \"%s\",\n", st->session_nonce);
+    fprintf(fp, "  \"session_nonce\": "); fprint_json_str(fp, st->session_nonce); fprintf(fp, ",\n");
+    fprintf(fp, "  \"captcha_gated\": %s,\n", cfg->captcha_gated ? "true" : "false");
+    fprintf(fp, "  \"captcha_gate_count\": %d,\n", cfg->captcha_gate_count);
+    fprintf(fp, "  \"token_refresh_rate_limited\": %s,\n",
+            cfg->token_refresh_rate_limited ? "true" : "false");
+    fprintf(fp, "  \"seek_error_body\": ");
+    fprint_json_str(fp, cfg->last_seek_error_body);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_version_id\": ");
+    fprint_json_str(fp, cfg->client_version_id);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_build\": ");
+    fprint_json_str(fp, cfg->client_build);
+    fprintf(fp, ",\n");
+    fprintf(fp, "  \"client_meta_fallback\": %s,\n", cfg->client_meta_fallback ? "true" : "false");
     fprintf(fp, "  \"peer_addresses\": [");
     for (int i = 0; i < st->peer_addr_count; i++) {
-        fprintf(fp, "%s\"%s\"", i ? ", " : "", st->peer_addrs[i]);
+        if (i) fputs(", ", fp);
+        fprint_json_str(fp, st->peer_addrs[i]);
     }
     fprintf(fp, "]\n}\n");
     fclose(fp);
@@ -4616,13 +5132,21 @@ static void base64_encode(const uint8_t *data, size_t len, char *out, size_t cap
     out[o] = '\0';
 }
 
-static int ws_handshake(Transport *t, const char *host, const char *path, const char *origin) {
+static int ws_handshake(Transport *t, const char *host, const char *path, const char *origin,
+                        const char *cookie) {
     uint8_t keybytes[16];
     urandom_bytes(keybytes, sizeof(keybytes));
     char key[32];
     base64_encode(keybytes, sizeof(keybytes), key, sizeof(key));
 
+    /* Sec-WebSocket-Extensions (permessage-deflate) is intentionally omitted
+     * because ws_read_single_frame does not implement RFC 7692 inflate. */
     char req[16384];
+    char cookie_hdr[4200];
+    cookie_hdr[0] = '\0';
+    if (cookie && *cookie) {
+        snprintf(cookie_hdr, sizeof(cookie_hdr), "Cookie: %s\r\n", cookie);
+    }
     int n = snprintf(req, sizeof(req),
                      "GET %s HTTP/1.1\r\n"
                      "Host: %s\r\n"
@@ -4632,11 +5156,13 @@ static int ws_handshake(Transport *t, const char *host, const char *path, const 
                      "Sec-WebSocket-Version: 13\r\n"
                      "Origin: %s\r\n"
                      "Referer: %s/\r\n"
+                     "Pragma: no-cache\r\n"
+                     "Cache-Control: no-cache\r\n"
                      "Accept-Language: en-US,en;q=0.6\r\n"
-                     "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                     "(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36\r\n"
+                     "User-Agent: %s\r\n"
+                     "%s"
                      "\r\n",
-                     path, host, key, origin, origin);
+                     path, host, key, origin, origin, KR_CLIENT_UA, cookie_hdr);
     if (n <= 0 || (size_t)n >= sizeof(req)) return -1;
     if (getenv("KN_TRACE_WS")) {
         fprintf(stderr, "---- RAW WS REQUEST ----\n%s---- END ----\n", req);
@@ -4644,9 +5170,43 @@ static int ws_handshake(Transport *t, const char *host, const char *path, const 
     if (transport_write(t, (const uint8_t *)req, (size_t)n) != 0) return -1;
 
     char line[1024];
+    line[0] = '\0';
     int ln = transport_read_line(t, line, sizeof(line), 15000);
     if (ln <= 0 || strstr(line, " 101") == NULL) {
-        log_msg("WS upgrade rejected: %s", line);
+        if (ln < 0) {
+            log_msg("WS upgrade rejected: transport read error/EOF (rc=%d)", ln);
+            return -1;
+        }
+        char status_line[256];
+        snprintf(status_line, sizeof(status_line), "%s", line[0] ? line : "(empty status line)");
+        size_t clen = 0;
+        for (;;) {
+            line[0] = '\0';
+            int hln = transport_read_line(t, line, sizeof(line), 2000);
+            if (hln <= 0) break;
+            if (strncasecmp(line, "content-length:", 15) == 0) {
+                const char *v = line + 15;
+                while (*v == ' ' || *v == '\t') v++;
+                long parsed = strtol(v, NULL, 10);
+                if (parsed > 0) clen = (size_t)parsed;
+            }
+        }
+        char body[1024];
+        body[0] = '\0';
+        size_t to_read = (clen > 0 && clen < sizeof(body) - 1) ? clen : sizeof(body) - 1;
+        size_t got = 0;
+        while (got < to_read) {
+            int br = transport_read(t, (uint8_t *)body + got, to_read - got, 1000);
+            if (br <= 0) break;
+            got += (size_t)br;
+            if (clen > 0 && got >= clen) break;
+        }
+        body[got] = '\0';
+        for (size_t i = 0; i < got; i++) {
+            if (body[i] == '\r' || body[i] == '\n') body[i] = ' ';
+        }
+        log_msg("WS upgrade rejected: status='%s' body='%.512s'", status_line,
+                got > 0 ? body : "(empty)");
         return -1;
     }
     int saw_upgrade = 0;
@@ -4694,7 +5254,163 @@ static int ws_handshake(Transport *t, const char *host, const char *path, const 
  * out_lobby    : the lobby host to dial
  * out_client_id: the client key the lobby expects
  */
-static void refresh_public_tokens(KrConfig *cfg) {
+static void url_extract_host(const char *url, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!url || !*url) return;
+    const char *rest = url;
+    if (strncmp(rest, "http://", 7) == 0) rest += 7;
+    else if (strncmp(rest, "https://", 8) == 0) rest += 8;
+    const char *at = strrchr(rest, '@');
+    const char *slash = strchr(rest, '/');
+    if (at && (!slash || at < slash)) rest = at + 1;
+    const char *end = slash ? slash : rest + strlen(rest);
+    const char *colon = NULL;
+    for (const char *p = rest; p < end; p++) {
+        if (*p == ':') colon = p;
+    }
+    size_t n = colon ? (size_t)(colon - rest) : (size_t)(end - rest);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, rest, n);
+    out[n] = '\0';
+}
+
+static const char *session_cookie_for_host(const KrConfig *cfg, const char *host) {
+    if (!cfg || !host || !*host) return NULL;
+    if (strcmp(host, "matchmaker.krunker.io") == 0 ||
+        strncmp(host, "matchmaker.", 11) == 0) {
+        return cfg->matchmaker_cookie[0] ? cfg->matchmaker_cookie : NULL;
+    }
+    size_t hlen = strlen(host);
+    if (strcmp(host, "krunker.io") == 0 ||
+        (hlen > 11 && strcmp(host + hlen - 11, ".krunker.io") == 0)) {
+        return cfg->session_cookie[0] ? cfg->session_cookie : NULL;
+    }
+    return cfg->matchmaker_cookie[0] ? cfg->matchmaker_cookie : NULL;
+}
+
+static void add_session_cookie_header(const KrConfig *cfg, const char *url_or_host,
+                                      int is_url, HttpExtraHeaders *extra) {
+    if (!cfg || !url_or_host || !extra) return;
+    char host[256];
+    if (is_url) {
+        url_extract_host(url_or_host, host, sizeof(host));
+    } else {
+        snprintf(host, sizeof(host), "%s", url_or_host);
+    }
+    const char *cookie = session_cookie_for_host(cfg, host);
+    if (cookie && *cookie) {
+        char line[4200];
+        snprintf(line, sizeof(line), "Cookie: %s\r\n", cookie);
+        http_extra_add(extra, line);
+    }
+}
+
+static int load_session_file(KrConfig *cfg, const char *path) {
+    if (!cfg || !path || !*path) return -1;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+
+    char line[8192];
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' ||
+                           line[len - 1] == ' ' || line[len - 1] == '\t')) {
+            line[--len] = '\0';
+        }
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '#') continue;
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *key = p;
+        size_t klen = strlen(key);
+        while (klen > 0 && (key[klen - 1] == ' ' || key[klen - 1] == '\t')) {
+            key[--klen] = '\0';
+        }
+        char *val = eq + 1;
+        while (*val == ' ' || *val == '\t') val++;
+        size_t vlen = strlen(val);
+        if (vlen >= 2 && ((val[0] == '"' && val[vlen - 1] == '"') ||
+                          (val[0] == '\'' && val[vlen - 1] == '\''))) {
+            val[vlen - 1] = '\0';
+            val++;
+        }
+
+        if (strcmp(key, "COOKIE") == 0) {
+            snprintf(cfg->session_cookie, sizeof(cfg->session_cookie), "%s", val);
+        } else if (strcmp(key, "MATCHMAKER_COOKIE") == 0) {
+            snprintf(cfg->matchmaker_cookie, sizeof(cfg->matchmaker_cookie), "%s", val);
+        } else if (strcmp(key, "ACCESS_TOKEN") == 0) {
+            if (!(cfg->cli_set_mask & KR_CLI_SET_ACCESS_TOKEN))
+                snprintf(cfg->access_token, sizeof(cfg->access_token), "%s", val);
+        } else if (strcmp(key, "VALIDATION_TOKEN") == 0) {
+            if (!(cfg->cli_set_mask & KR_CLI_SET_VALIDATION_TOKEN))
+                snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", val);
+        } else if (strcmp(key, "CLIENT_KEY") == 0) {
+            snprintf(cfg->session_client_key, sizeof(cfg->session_client_key), "%s", val);
+            if (!cfg->client_id[0])
+                snprintf(cfg->client_id, sizeof(cfg->client_id), "%s", val);
+        } else if (strcmp(key, "DATA_QUERY") == 0) {
+            if (!(cfg->cli_set_mask & KR_CLI_SET_DATA_QUERY))
+                snprintf(cfg->data_query, sizeof(cfg->data_query), "%s", val);
+        } else if (strcmp(key, "CLIENT_VERSION_ID") == 0) {
+            snprintf(cfg->client_version_id, sizeof(cfg->client_version_id), "%s", val);
+        } else if (strcmp(key, "CLIENT_BUILD") == 0) {
+            snprintf(cfg->client_build, sizeof(cfg->client_build), "%s", val);
+        } else if (strcmp(key, "EGRESS_HINT") == 0) {
+            snprintf(cfg->egress_hint, sizeof(cfg->egress_hint), "%s", val);
+        } else if (strcmp(key, "REGION") == 0) {
+            if (!(cfg->cli_set_mask & KR_CLI_SET_REGION))
+                snprintf(cfg->region, sizeof(cfg->region), "%s", val);
+        }
+    }
+    fclose(fp);
+    cfg->session_loaded = 1;
+    snprintf(cfg->session_file, sizeof(cfg->session_file), "%s", path);
+    log_msg("session: loaded %s (cookie=%zuB matchmaker_cookie=%zuB access_token=%zuB "
+            "validation_token=%zuB client_key=%zuB data_query=%zuB version_id=%s build=%s "
+            "egress_hint=%s)",
+            path, strlen(cfg->session_cookie), strlen(cfg->matchmaker_cookie),
+            strlen(cfg->access_token), strlen(cfg->validation_token),
+            strlen(cfg->session_client_key), strlen(cfg->data_query),
+            cfg->client_version_id[0] ? cfg->client_version_id : "(unset)",
+            cfg->client_build[0] ? cfg->client_build : "(unset)",
+            cfg->egress_hint[0] ? cfg->egress_hint : "(unset)");
+    return 0;
+}
+
+static int64_t backoff_with_jitter_ms(int base_s, int attempt, int cap_s) {
+    int exp_s = base_s;
+    for (int i = 0; i < attempt && exp_s < cap_s; i++) {
+        if (exp_s > cap_s / 2) {
+            exp_s = cap_s;
+            break;
+        }
+        exp_s *= 2;
+    }
+    if (exp_s > cap_s) exp_s = cap_s;
+    uint8_t rbyte = 0;
+    urandom_bytes(&rbyte, 1);
+    int64_t base_ms = (int64_t)exp_s * 1000;
+    int64_t jitter_ms = (base_ms * (int64_t)rbyte) / 512; /* 0..50% jitter */
+    return base_ms + jitter_ms;
+}
+
+static void sleep_ms(int64_t ms) {
+    if (ms <= 0) return;
+    struct timespec ts;
+    ts.tv_sec = (time_t)(ms / 1000);
+    ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+    nanosleep(&ts, NULL);
+}
+
+static int refresh_public_tokens(KrConfig *cfg) {
+    int rate_limited = 0;
+    int got_access = 0;
+    int got_valid = 0;
+
     char cbase[512];
     snprintf(cbase, sizeof(cbase), "%s",
              cfg->crucible_base[0] ? cfg->crucible_base : "https://crucible.frvr.com");
@@ -4706,26 +5422,50 @@ static void refresh_public_tokens(KrConfig *cfg) {
                        "{\"platform\":\"anonymous\"}", "https://krunker.io", &lhr) == 0 &&
         (lhr.status == 200 || lhr.status == 201) &&
         json_str(lhr.body, "accessToken", cfg->access_token, sizeof(cfg->access_token)) == 0) {
+        got_access = 1;
         log_msg("token-refresh: crucible anonymous accessToken acquired (%zuB)",
                 strlen(cfg->access_token));
     } else {
+        if (lhr.status == 429) rate_limited = 1;
         log_msg("token-refresh: crucible login failed (status %d)", lhr.status);
+    }
+
+    if (rate_limited) {
+        cfg->token_refresh_rate_limited = 1;
+        log_msg("token-refresh: rate limited (HTTP 429), skipping generate-token");
+        return 429;
     }
 
     char turl[600];
     snprintf(turl, sizeof(turl), "%s/generate-token",
              cfg->http_base ? cfg->http_base : "https://matchmaker.krunker.io");
+    HttpExtraHeaders textra;
+    memset(&textra, 0, sizeof(textra));
+    add_session_cookie_header(cfg, turl, 1, &textra);
     HttpResp thr;
     memset(&thr, 0, sizeof(thr));
-    if (http_get_ex(turl, cfg->use_proxy ? cfg->proxy_url : NULL, NULL, &thr) == 0 &&
+    if (http_get_ex(turl, cfg->use_proxy ? cfg->proxy_url : NULL, textra.len ? &textra : NULL,
+                    &thr) == 0 &&
         thr.status == 200) {
         snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", thr.body);
         char *nl = strpbrk(cfg->validation_token, "\r\n");
         if (nl) *nl = '\0';
+        got_valid = 1;
         log_msg("token-refresh: validationToken acquired (%zuB)", strlen(cfg->validation_token));
     } else {
+        if (thr.status == 429) rate_limited = 1;
         log_msg("token-refresh: generate-token failed (status %d)", thr.status);
     }
+
+    if (rate_limited) {
+        cfg->token_refresh_rate_limited = 1;
+        return 429;
+    }
+    if (got_access && got_valid) {
+        cfg->token_refresh_rate_limited = 0;
+        return 0;
+    }
+    return -1;
 }
 
 static int seek_resp_is_custom(const char *body) {
@@ -4739,12 +5479,131 @@ static int seek_resp_is_custom(const char *body) {
     return 0;
 }
 
-static int matchmaker_seek_game(KrConfig *cfg, char *out_game_id, size_t game_cap,
-                                char *out_lobby, size_t lobby_cap, char *out_client_id,
-                                size_t client_cap) {
+/* Load and cache the live client metadata (HTML build/version, main JS bundle,
+ * and live matchmaker version id from /game-list). Falls back to
+ * KR_FALLBACK_VERSION_ID when extraction fails. */
+static void kr_load_client_meta(KrConfig *cfg) {
+    if (!g_client_meta.loaded) {
+        memset(&g_client_meta, 0, sizeof(g_client_meta));
+        g_client_meta.loaded = 1;
+        if (cfg->client_version_id[0]) {
+            snprintf(g_client_meta.version_id, sizeof(g_client_meta.version_id), "%s",
+                     cfg->client_version_id);
+        }
+        if (cfg->client_build[0]) {
+            snprintf(g_client_meta.client_build, sizeof(g_client_meta.client_build), "%s",
+                     cfg->client_build);
+        }
+        if (cfg->session_client_key[0]) {
+            snprintf(g_client_meta.client_key, sizeof(g_client_meta.client_key), "%s",
+                     cfg->session_client_key);
+        }
+        if (g_client_meta.version_id[0]) {
+            log_msg("client-meta: using session version_id=%s build=%s",
+                    g_client_meta.version_id,
+                    g_client_meta.client_build[0] ? g_client_meta.client_build : "(unset)");
+        } else {
+            const char *proxy = (cfg->use_proxy && cfg->proxy_url && *cfg->proxy_url)
+                                    ? cfg->proxy_url
+                                    : NULL;
+
+            /* Step 1: fetch krunker.io HTML to read build tag, version, and main JS bundle URL. */
+            char *html = NULL;
+            size_t html_len = 0;
+            int html_status = 0;
+            if (http_get_dyn("https://krunker.io/", proxy,
+                             session_cookie_for_host(cfg, "krunker.io"), &html, &html_len,
+                             &html_status, 512u * 1024u) == 0 &&
+                html_status == 200 && html) {
+                kr_extract_html_meta(html, g_client_meta.client_build,
+                                     sizeof(g_client_meta.client_build),
+                                     g_client_meta.client_version,
+                                     sizeof(g_client_meta.client_version), g_client_meta.bundle_url,
+                                     sizeof(g_client_meta.bundle_url));
+                log_msg("client-meta: html status=%d bytes=%zu build=%s version=%s bundle=%s",
+                        html_status, html_len,
+                        g_client_meta.client_build[0] ? g_client_meta.client_build : "(none)",
+                        g_client_meta.client_version[0] ? g_client_meta.client_version : "(none)",
+                        g_client_meta.bundle_url[0] ? g_client_meta.bundle_url : "(none)");
+                free(html);
+            } else {
+                log_msg("client-meta: krunker.io HTML fetch failed (status=%d)", html_status);
+                free(html);
+            }
+
+            /* Step 2: fetch referenced JS bundle if present (best-effort; live build
+             * loads its app code from loader-*.mjs + wasm). */
+            if (g_client_meta.bundle_url[0]) {
+                char *js = NULL;
+                size_t js_len = 0;
+                int js_status = 0;
+                if (http_get_dyn(g_client_meta.bundle_url, proxy,
+                                 session_cookie_for_host(cfg, "krunker.io"), &js, &js_len,
+                                 &js_status, 512u * 1024u) == 0 &&
+                    js_status == 200 && js) {
+                    log_msg("client-meta: bundle status=%d bytes=%zu", js_status, js_len);
+                    (void)kr_extract_version_from_gamelist(js, g_client_meta.version_id,
+                                                           sizeof(g_client_meta.version_id));
+                    free(js);
+                } else {
+                    free(js);
+                }
+            }
+
+            /* Step 3: fetch live /game-list from matchmaker to extract the active "v" id. */
+            if (!g_client_meta.version_id[0]) {
+                char gl_url[600];
+                snprintf(gl_url, sizeof(gl_url), "%s/game-list?hostname=krunker.io",
+                         (cfg->http_base && *cfg->http_base) ? cfg->http_base
+                                                             : "https://matchmaker.krunker.io");
+                char gl_host[256];
+                url_extract_host(gl_url, gl_host, sizeof(gl_host));
+                char *gl = NULL;
+                size_t gl_len = 0;
+                int gl_status = 0;
+                if (http_get_dyn(gl_url, proxy, session_cookie_for_host(cfg, gl_host), &gl,
+                                 &gl_len, &gl_status, 512u * 1024u) == 0 &&
+                    gl_status == 200 && gl &&
+                    kr_extract_version_from_gamelist(gl, g_client_meta.version_id,
+                                                     sizeof(g_client_meta.version_id)) == 0) {
+                    log_msg("client-meta: extracted live version_id=%s from game-list (%zuB)",
+                            g_client_meta.version_id, gl_len);
+                } else {
+                    log_msg("client-meta: game-list version extraction failed (status=%d bytes=%zu)",
+                            gl_status, gl_len);
+                }
+                free(gl);
+            }
+
+            if (!g_client_meta.version_id[0]) {
+                snprintf(g_client_meta.version_id, sizeof(g_client_meta.version_id), "%s",
+                         KR_FALLBACK_VERSION_ID);
+                g_client_meta.used_fallback = 1;
+                log_msg("client-meta: falling back to hardcoded version_id=%s",
+                        g_client_meta.version_id);
+            }
+        }
+    }
+
+    if (!cfg->client_version_id[0]) {
+        snprintf(cfg->client_version_id, sizeof(cfg->client_version_id), "%s",
+                 g_client_meta.version_id);
+    }
+    if (!cfg->client_build[0]) {
+        snprintf(cfg->client_build, sizeof(cfg->client_build), "%s", g_client_meta.client_build);
+    }
+    cfg->client_meta_fallback = g_client_meta.used_fallback;
+    if (!cfg->data_query[0]) {
+        snprintf(cfg->data_query, sizeof(cfg->data_query), "{\"v\":\"%.119s\"}",
+                 cfg->client_version_id[0] ? cfg->client_version_id : g_client_meta.version_id);
+    }
+}
+
+static int matchmaker_seek_game(KrConfig *cfg, KrLobbyMeta *out_lobby_meta) {
     for (int attempt = 0; attempt < 6; attempt++) {
         HttpExtraHeaders extra;
         memset(&extra, 0, sizeof(extra));
+        add_session_cookie_header(cfg, cfg->http_base, 1, &extra);
         if (cfg->access_token[0]) {
             char line[4096];
             snprintf(line, sizeof(line), "Authorization: Bearer %s\r\n", cfg->access_token);
@@ -4793,21 +5652,23 @@ static int matchmaker_seek_game(KrConfig *cfg, char *out_game_id, size_t game_ca
         memset(&hr, 0, sizeof(hr));
         if (http_get_ex(url, cfg->use_proxy ? cfg->proxy_url : NULL, &extra, &hr) != 0) {
             log_msg("seek-game: request failed (attempt %d)", attempt + 1);
-        } else if (hr.status == 200 && json_str(hr.body, "gameId", out_game_id, game_cap) == 0) {
+        } else if (hr.status == 200 && kr_parse_seek_lobby_meta(hr.body, out_lobby_meta) == 0) {
             cfg->captcha_gated = 0;
+            cfg->token_refresh_rate_limited = 0;
+            cfg->last_seek_error_body[0] = '\0';
             if (seek_resp_is_custom(hr.body)) {
-                log_msg("rejecting custom lobby from seek-game gameId=%s", out_game_id);
+                log_msg("rejecting custom lobby from seek-game gameId=%s",
+                        out_lobby_meta->game_id);
                 cfg->target_game_id[0] = '\0';
                 cfg->sticky_fallback = 1;
                 snprintf(cfg->sticky_fallback_reason, sizeof(cfg->sticky_fallback_reason),
                          "rejected_custom_seek");
-                struct timespec ts = {1, 0};
-                nanosleep(&ts, NULL);
-                refresh_public_tokens(cfg);
+                sleep_ms(backoff_with_jitter_ms(1, 0, 2));
+                (void)refresh_public_tokens(cfg);
                 continue;
             }
-            log_msg("seek-game HTTP 200 gameId=%s", out_game_id);
-            if (requested_target && strcmp(out_game_id, cfg->target_game_id) != 0) {
+            log_msg("seek-game HTTP 200 gameId=%s", out_lobby_meta->game_id);
+            if (requested_target && strcmp(out_lobby_meta->game_id, cfg->target_game_id) != 0) {
                 char creason[96];
                 if (json_str(hr.body, "changeReason", creason, sizeof(creason)) != 0 ||
                     !creason[0]) {
@@ -4817,31 +5678,39 @@ static int matchmaker_seek_game(KrConfig *cfg, char *out_game_id, size_t game_ca
                 snprintf(cfg->sticky_fallback_reason, sizeof(cfg->sticky_fallback_reason), "%s",
                          creason);
                 log_msg("seek-game: sticky target %s reassigned to %s (reason=%s)",
-                        cfg->target_game_id, out_game_id, cfg->sticky_fallback_reason);
+                        cfg->target_game_id, out_lobby_meta->game_id, cfg->sticky_fallback_reason);
             }
-            if (json_str(hr.body, "host", out_lobby, lobby_cap) == 0) {
-                if (json_str(hr.body, "clientId", out_client_id, client_cap) != 0)
-                    out_client_id[0] = '\0';
-                log_msg("matchmaker lobby=%s clientId=%s", out_lobby, out_client_id);
-            }
+            log_msg("matchmaker lobby host=%s port=%d wsPort=%d path=%s clientKey=%s",
+                    out_lobby_meta->host, out_lobby_meta->port, out_lobby_meta->ws_port,
+                    out_lobby_meta->path, out_lobby_meta->client_key);
             return 0;
         } else {
             char err[128];
+            snprintf(cfg->last_seek_error_body, sizeof(cfg->last_seek_error_body), "%.*s",
+                     (int)(sizeof(cfg->last_seek_error_body) - 1), hr.body);
+            log_msg("seek-game: HTTP %d body=%s", hr.status, hr.body);
+            if (hr.status == 429) {
+                cfg->token_refresh_rate_limited = 1;
+                log_msg("seek-game: HTTP 429 rate limited on egress %s region=%s",
+                        cfg->selected_egress[0] ? cfg->selected_egress : "(unset)",
+                        cfg->region[0] ? cfg->region : "us-nj");
+                return -3;
+            }
             if (json_str(hr.body, "error", err, sizeof(err)) == 0) {
                 log_msg("seek-game: matchmaker error: %s", err);
-                /* CaptchaRequired is keyed on the token chain, not on the
-                 * egress IP. Refresh accessToken and validationToken and retry
-                 * the SAME egress instead of burning the pool. */
+                /* CaptchaRequired: treat as a first-class gate state. Do not
+                 * hammer crucible/login or retry the same egress in a tight
+                 * loop; return immediately so the caller records captcha_gated,
+                 * backs off with jitter, and rotates egress/region. */
                 if (strcmp(err, "CaptchaRequired") == 0) {
                     cfg->captcha_gated = 1;
-                    log_msg("seek-game: CaptchaRequired on egress %s (attempt %d), refreshing "
-                            "token chain and retrying the same egress",
+                    cfg->captcha_gate_count++;
+                    log_msg("seek-game: CaptchaRequired on egress %s region=%s (count=%d), "
+                            "marking captcha_gated and rotating",
                             cfg->selected_egress[0] ? cfg->selected_egress : "(unset)",
-                            attempt + 1);
-                    struct timespec ts = {2, 0};
-                    nanosleep(&ts, NULL);
-                    refresh_public_tokens(cfg);
-                    continue;
+                            cfg->region[0] ? cfg->region : "us-nj",
+                            cfg->captcha_gate_count);
+                    return -2;
                 }
                 /* If a sticky target gameId is gone or full, fall back to plain
                  * seek-game so the bot stays resilient and record the fallback. */
@@ -4852,7 +5721,7 @@ static int matchmaker_seek_game(KrConfig *cfg, char *out_game_id, size_t game_ca
                     log_msg("seek-game: sticky target %s unavailable (%s), falling back to "
                             "plain seek-game",
                             cfg->target_game_id, err);
-                    refresh_public_tokens(cfg);
+                    if (refresh_public_tokens(cfg) == 429) return -3;
                     continue;
                 }
             } else {
@@ -4863,28 +5732,36 @@ static int matchmaker_seek_game(KrConfig *cfg, char *out_game_id, size_t game_ca
                              "target_http_%d", hr.status);
                     log_msg("seek-game: sticky target %s HTTP %d, falling back to plain seek-game",
                             cfg->target_game_id, hr.status);
-                    refresh_public_tokens(cfg);
+                    if (refresh_public_tokens(cfg) == 429) return -3;
                     continue;
                 }
             }
         }
 
-        /* Transient: back off and take a fresh validation token. */
-        struct timespec ts = {15 + attempt * 10, 0};
-        log_msg("seek-game: retry %d in %lds", attempt + 1, (long)ts.tv_sec);
-        nanosleep(&ts, NULL);
+        /* Transient: back off with jitter and take a fresh validation token. */
+        int64_t wait_ms = backoff_with_jitter_ms(5, attempt, 30);
+        log_msg("seek-game: retry %d in %lldms", attempt + 1, (long long)wait_ms);
+        sleep_ms(wait_ms);
 
         char turl[600];
         snprintf(turl, sizeof(turl), "%s/generate-token", cfg->http_base);
+        HttpExtraHeaders textra;
+        memset(&textra, 0, sizeof(textra));
+        add_session_cookie_header(cfg, turl, 1, &textra);
         HttpResp thr;
         memset(&thr, 0, sizeof(thr));
-        if (http_get_ex(turl, cfg->use_proxy ? cfg->proxy_url : NULL, NULL, &thr) == 0 &&
+        if (http_get_ex(turl, cfg->use_proxy ? cfg->proxy_url : NULL,
+                        textra.len ? &textra : NULL, &thr) == 0 &&
             thr.status == 200) {
             char vt[4096];
             snprintf(vt, sizeof(vt), "%s", thr.body);
             char *nl = strpbrk(vt, "\r\n");
             if (nl) *nl = '\0';
             snprintf(cfg->validation_token, sizeof(cfg->validation_token), "%s", vt);
+        } else if (thr.status == 429) {
+            cfg->token_refresh_rate_limited = 1;
+            log_msg("seek-game: generate-token HTTP 429, stopping retries on this egress");
+            return -3;
         }
     }
     return -1;
@@ -5043,8 +5920,9 @@ static int warp_pool_pick(const char *path, char *out_url, size_t url_cap, char 
 
 static int run_session(KrConfig *cfg) {
     char ws_url[8192], host[256], path[8192], game_id[128], peer_addr[320];
-    char lobby[240], client_id[80];
-    int port = 80;
+    KrLobbyMeta lobby_meta;
+    memset(&lobby_meta, 0, sizeof(lobby_meta));
+    int port = 0;
     int use_tls = 0;
 
     snprintf(ws_url, sizeof(ws_url), "%s", cfg->ws_url);
@@ -5085,6 +5963,7 @@ static int run_session(KrConfig *cfg) {
     st.class_index = cfg->class_index;
     st.profile_id = cfg->profile_id;
     st.self_sid = -1;
+    st.self_peer_idx = -1;
     st.ctrl_fd = -1;
     st.manual_move_dir = -1;
     st.ping_ms = -1.0;
@@ -5105,31 +5984,41 @@ static int run_session(KrConfig *cfg) {
         /* Public krunker.io matchmaker query. The tokens are required: without
          * validationToken + accessToken the matchmaker answers 400
          * {"error":"CaptchaRequired"} (proven live). */
-        if (matchmaker_seek_game(cfg, game_id, sizeof(game_id), lobby, sizeof(lobby),
-                                client_id, sizeof(client_id)) != 0) {
+        int seek_rc = matchmaker_seek_game(cfg, &lobby_meta);
+        if (seek_rc == -2 || seek_rc == -3) {
+            const char *reason = (seek_rc == -2) ? "captcha_gated" : "rate_limited";
+            const char *serr = (seek_rc == -2) ? "CaptchaRequired" : "HTTP 429";
             snprintf(game_id, sizeof(game_id), "%s:default", cfg->region[0] ? cfg->region : "us-nj");
-            lobby[0] = '\0';
+            snprintf(st.room_id, sizeof(st.room_id), "%s", game_id);
+            snprintf(st.end_reason, sizeof(st.end_reason), "%s", reason);
+            snprintf(st.server_error, sizeof(st.server_error), "%s", serr);
+            cfg->last_span_ms = 0;
+            snprintf(cfg->last_game_id, sizeof(cfg->last_game_id), "%s", game_id);
+            snprintf(cfg->last_room_id, sizeof(cfg->last_room_id), "%s", st.room_id);
+            snprintf(cfg->last_end_reason, sizeof(cfg->last_end_reason), "%s", st.end_reason);
+            snprintf(cfg->last_server_error, sizeof(cfg->last_server_error), "%s", st.server_error);
+            write_summary(cfg, &st, "", "", ws_url, game_id);
+            write_match_header(cfg, &st, "", game_id);
+            printf("end_reason=%s\n", st.end_reason);
+            printf("server_error=%s\n", st.server_error);
+            printf("captcha_gated=%d\n", cfg->captcha_gated);
+            printf("token_refresh_rate_limited=%d\n", cfg->token_refresh_rate_limited);
+            printf("seek_error_body=%s\n", cfg->last_seek_error_body);
+            return 4;
+        }
+        if (seek_rc != 0) {
+            snprintf(game_id, sizeof(game_id), "%s:default", cfg->region[0] ? cfg->region : "us-nj");
         } else {
-            /* Rebuild the websocket URL from the lobby host. The lobby
-             * websocket listens on 443; the matchmaker's "port" field (3000) is
-             * the game port, not the websocket port (verified by TCP probe). */
-            char gq[256], cq[256], aq[4096];
-            url_encode(game_id, gq, sizeof(gq));
-            url_encode(client_id, cq, sizeof(cq));
-            url_encode(cfg->access_token, aq, sizeof(aq));
-            snprintf(ws_url, sizeof(ws_url),
-                     "wss://%s:443/ws?gameId=%s&clientKey=%s&at=%s&luau=2", lobby, gq, cq, aq);
-            use_tls = 1;
-            port = 443;
-            snprintf(host, sizeof(host), "%s", lobby);
-            /* ws_url is "wss://host:443/ws?...". Skip the scheme and then
-             * the host[:port] so the path starts at the real "/" and not at
-             * the "//" of the scheme. */
-            const char *scheme_end = strstr(ws_url, "://");
-            if (scheme_end) {
-                const char *after = scheme_end + 3;
-                const char *slash2 = strchr(after, '/');
-                if (slash2) snprintf(path, sizeof(path), "%s", slash2);
+            snprintf(game_id, sizeof(game_id), "%s", lobby_meta.game_id);
+            if (!lobby_meta.client_key[0] && cfg->session_client_key[0]) {
+                snprintf(lobby_meta.client_key, sizeof(lobby_meta.client_key), "%s",
+                         cfg->session_client_key);
+            }
+            if (lobby_meta.host[0]) {
+                kr_build_ws_url_from_lobby(&lobby_meta, cfg->access_token,
+                                           cfg->matchmaker_port_override, ws_url, sizeof(ws_url),
+                                           host, sizeof(host), &port, path, sizeof(path));
+                use_tls = 1;
             }
         }
     } else {
@@ -5140,12 +6029,30 @@ static int run_session(KrConfig *cfg) {
     /* Open the transport. */
     Transport t;
     memset(&t, 0, sizeof(t));
+    log_msg("connecting target=%s:%d tls=%d proxy=%s", host, port, use_tls,
+            (cfg->use_proxy && cfg->proxy_url && *cfg->proxy_url) ? cfg->proxy_url : "(direct)");
     if (cfg->use_proxy && cfg->proxy_url && *cfg->proxy_url) {
         t.fd = http_connect(cfg->proxy_url, host, port, peer_addr, sizeof(peer_addr));
-        if (t.fd < 0) return 1;
+        if (t.fd < 0) {
+            snprintf(st.end_reason, sizeof(st.end_reason), "connect_error");
+            snprintf(cfg->last_end_reason, sizeof(cfg->last_end_reason), "%s", st.end_reason);
+            write_summary(cfg, &st, "", "", ws_url, game_id);
+            write_match_header(cfg, &st, "", game_id);
+            printf("end_reason=%s\n", st.end_reason);
+            printf("captcha_gated=%d\n", cfg->captcha_gated);
+            return 2;
+        }
     } else {
         t.fd = tcp_connect(host, port, 10);
-        if (t.fd < 0) return 1;
+        if (t.fd < 0) {
+            snprintf(st.end_reason, sizeof(st.end_reason), "connect_error");
+            snprintf(cfg->last_end_reason, sizeof(cfg->last_end_reason), "%s", st.end_reason);
+            write_summary(cfg, &st, "", "", ws_url, game_id);
+            write_match_header(cfg, &st, "", game_id);
+            printf("end_reason=%s\n", st.end_reason);
+            printf("captcha_gated=%d\n", cfg->captcha_gated);
+            return 2;
+        }
         snprintf(peer_addr, sizeof(peer_addr), "%s:%d", host, port);
     }
     {
@@ -5171,7 +6078,13 @@ static int run_session(KrConfig *cfg) {
         if (start_tls(&t, host) != 0) {
             ssl_close(&t);
             close(t.fd);
-            return 1;
+            snprintf(st.end_reason, sizeof(st.end_reason), "tls_error");
+            snprintf(cfg->last_end_reason, sizeof(cfg->last_end_reason), "%s", st.end_reason);
+            write_summary(cfg, &st, "", peer_addr, ws_url, game_id);
+            write_match_header(cfg, &st, "", game_id);
+            printf("end_reason=%s\n", st.end_reason);
+            printf("captcha_gated=%d\n", cfg->captcha_gated);
+            return 2;
         }
     }
 
@@ -5218,10 +6131,16 @@ static int run_session(KrConfig *cfg) {
     else
         snprintf(origin, sizeof(origin), "http%s://%s", use_tls ? "s" : "", host);
     log_msg("WS handshake: host=%s origin=%s path_len=%zu", host, origin, strlen(ws_path));
-    if (ws_handshake(&t, host, ws_path, origin) != 0) {
+    if (ws_handshake(&t, host, ws_path, origin, session_cookie_for_host(cfg, host)) != 0) {
         ssl_close(&t);
         close(t.fd);
-        return 1;
+        snprintf(st.end_reason, sizeof(st.end_reason), "ws_handshake_error");
+        snprintf(cfg->last_end_reason, sizeof(cfg->last_end_reason), "%s", st.end_reason);
+        write_summary(cfg, &st, "", peer_addr, ws_url, game_id);
+        write_match_header(cfg, &st, "", game_id);
+        printf("end_reason=%s\n", st.end_reason);
+        printf("captcha_gated=%d\n", cfg->captcha_gated);
+        return 2;
     }
     log_msg("WS handshake ok, peer=%s", peer_addr);
 
@@ -5341,7 +6260,9 @@ static int run_session(KrConfig *cfg) {
                 (uint8_t)(st.ws_ping_token >> 8),
                 (uint8_t)(st.ws_ping_token & 0xff),
             };
-            st.ws_ping_sent_mono = now_monotonic();
+            size_t ps = st.ws_ping_token & (WS_PING_RING_SZ - 1);
+            st.ws_ping_tokens[ps] = st.ws_ping_token;
+            st.ws_ping_sent_monos[ps] = now_monotonic();
             ws_send_control(&t, 0x09, tok, sizeof(tok));
         }
         if (now >= next_telemetry_log) {
@@ -5385,7 +6306,7 @@ static int run_session(KrConfig *cfg) {
         /* Auto-respawn after death or round end: re-send ENTER_GAME once
          * GAME_DEATH_DELAY has elapsed, retrying every 2.5s until alive. */
         if (!st.self_dead && st.entered_game) {
-            Peer *cur_self = (st.self_sid >= 0) ? peer_by_sid(&st, st.self_sid) : NULL;
+            Peer *cur_self = self_peer(&st);
             if (cur_self && cur_self->seen && cur_self->hp <= 0) {
                 st.self_dead = 1;
                 st.respawn_at = now + 1.8;
@@ -5403,7 +6324,7 @@ static int run_session(KrConfig *cfg) {
         if (now >= next_input && st.entered_game && !cfg->no_input) {
             next_input += INPUT_INTERVAL_S;
             if (next_input < now - INPUT_INTERVAL_S) next_input = now;
-            Peer *self = (st.self_sid >= 0) ? peer_by_sid(&st, st.self_sid) : NULL;
+            Peer *self = self_peer(&st);
             double yaw_milli = 0.0, pitch_milli = 0.0;
             if (self) {
                 yaw_milli = self->yaw * 1000.0;
@@ -5639,13 +6560,16 @@ static int run_session(KrConfig *cfg) {
                 ws_send_control(&t, 0x0A, frame, plen);
             } else if (opcode == 0x0A) {
                 /* RFC 6455 Pong reply to our periodic WS Ping probe. */
-                if (st.ws_ping_sent_mono > 0.0 && flen == 4) {
+                if (flen == 4) {
                     uint32_t tok = ((uint32_t)frame[0] << 24) | ((uint32_t)frame[1] << 16) |
                                    ((uint32_t)frame[2] << 8) | (uint32_t)frame[3];
-                    if (tok == st.ws_ping_token) {
-                        double rtt_ms = (now_monotonic() - st.ws_ping_sent_mono) * 1000.0;
-                        st.ws_ping_sent_mono = 0.0;
-                        record_rtt_sample(&st, rtt_ms);
+                    for (size_t i = 0; i < WS_PING_RING_SZ; i++) {
+                        if (st.ws_ping_sent_monos[i] > 0.0 && st.ws_ping_tokens[i] == tok) {
+                            double rtt_ms = (now_monotonic() - st.ws_ping_sent_monos[i]) * 1000.0;
+                            st.ws_ping_sent_monos[i] = 0.0;
+                            record_rtt_sample(&st, rtt_ms);
+                            break;
+                        }
                     }
                 }
             }
@@ -5747,6 +6671,9 @@ static int run_session(KrConfig *cfg) {
     printf("end_reason=%s\n", st.end_reason);
     printf("server_error=%s\n", st.server_error);
     printf("sticky_fallback=%d\n", cfg->sticky_fallback);
+    printf("captcha_gated=%d\n", cfg->captcha_gated);
+    printf("token_refresh_rate_limited=%d\n", cfg->token_refresh_rate_limited);
+    printf("seek_error_body=%s\n", cfg->last_seek_error_body);
 
     /* Did the server cut us short?
      *
@@ -6009,6 +6936,7 @@ static int ctrl_self_test(void) {
     memset(&st, 0, sizeof(st));
     st.ctrl_fd = -1;
     st.self_sid = -1;
+    st.self_peer_idx = -1;
     st.manual_move_dir = -1;
     ctrl_sock_open(&st);
     if (st.ctrl_fd < 0) {
@@ -6078,13 +7006,119 @@ static int ctrl_self_test(void) {
     return 0;
 }
 
+static int client_parity_self_test(void) {
+    const char *sample_html =
+        "<script src=\"./libs/frvr-sdk.min.js?build=P2UQp\"></script>"
+        "<script>window.version=\"7.2.5\";</script>"
+        "<script type=\"module\" src=\"./static/index-BR9WVCG7.js\"></script>";
+    char build[64], ver[32], bundle[256];
+    kr_extract_html_meta(sample_html, build, sizeof(build), ver, sizeof(ver), bundle,
+                         sizeof(bundle));
+    if (strcmp(build, "P2UQp") != 0 || strcmp(ver, "7.2.5") != 0 ||
+        strcmp(bundle, "https://krunker.io/static/index-BR9WVCG7.js") != 0) {
+        fprintf(stderr, "client_parity_self_test: html meta mismatch build='%s' ver='%s' bundle='%s'\n",
+                build, ver, bundle);
+        return 1;
+    }
+
+    const char *sample_gl =
+        "{\"games\":[[\"SV:abc12\",\"us-ca-sv\",3,8,{\"c\":0,\"v\":\"0QqL4WfzFekBNWPZM9Pkjy5yhF6y0ZOP\"},0]]}";
+    char vid[128];
+    if (kr_extract_version_from_gamelist(sample_gl, vid, sizeof(vid)) != 0 ||
+        strcmp(vid, "0QqL4WfzFekBNWPZM9Pkjy5yhF6y0ZOP") != 0) {
+        fprintf(stderr, "client_parity_self_test: game-list version mismatch got '%s'\n", vid);
+        return 1;
+    }
+
+    const char *sample_seek =
+        "{\"gameId\":\"SV:ldw3z\",\"host\":\"us-ca-sv-1.krunker.io\",\"port\":3000,"
+        "\"wsPort\":443,\"wsPath\":\"/ws2\",\"clientKey\":\"ck-abc\"}";
+    KrLobbyMeta lm;
+    if (kr_parse_seek_lobby_meta(sample_seek, &lm) != 0 ||
+        strcmp(lm.game_id, "SV:ldw3z") != 0 ||
+        strcmp(lm.host, "us-ca-sv-1.krunker.io") != 0 ||
+        lm.port != 3000 || lm.ws_port != 443 ||
+        strcmp(lm.path, "/ws2") != 0 ||
+        strcmp(lm.client_key, "ck-abc") != 0) {
+        fprintf(stderr, "client_parity_self_test: seek lobby parse mismatch\n");
+        return 1;
+    }
+
+    char wurl[1024], whost[256], wpath[512];
+    int wport = 0;
+    kr_build_ws_url_from_lobby(&lm, "tok123", 0, wurl, sizeof(wurl), whost, sizeof(whost), &wport,
+                               wpath, sizeof(wpath));
+    if (wport != 443 || strcmp(whost, "us-ca-sv-1.krunker.io") != 0 ||
+        strcmp(wpath, "/ws2?gameId=SV%3Aldw3z&clientKey=ck-abc&at=tok123&luau=2") != 0 ||
+        strcmp(wurl, "wss://us-ca-sv-1.krunker.io:443/ws2?gameId=SV%3Aldw3z&clientKey=ck-abc&at=tok123&luau=2") != 0) {
+        fprintf(stderr, "client_parity_self_test: ws url mismatch got '%s'\n", wurl);
+        return 1;
+    }
+
+    /* Session file self-test: KEY=VALUE parsing, host cookie routing, EGRESS_HINT=direct. */
+    {
+        char tmp_tmpl[] = "/tmp/kn_sess_test_XXXXXX";
+        int sfd = mkstemp(tmp_tmpl);
+        if (sfd < 0) {
+            fprintf(stderr, "client_parity_self_test: mkstemp failed\n");
+            return 1;
+        }
+        const char *sample_env =
+            "# comment\n"
+            "COOKIE=\"cf_clearance=abc123; foo=bar\"\n"
+            "MATCHMAKER_COOKIE=cf_clearance=mm456\n"
+            "ACCESS_TOKEN=at_tok\n"
+            "VALIDATION_TOKEN=vt_tok\n"
+            "CLIENT_KEY=ck_key\n"
+            "DATA_QUERY='{\"v\":\"ver123\"}'\n"
+            "CLIENT_VERSION_ID=ver123\n"
+            "CLIENT_BUILD=P2UQp\n"
+            "EGRESS_HINT=direct\n";
+        ssize_t sw = write(sfd, sample_env, strlen(sample_env));
+        close(sfd);
+        if (sw != (ssize_t)strlen(sample_env)) {
+            unlink(tmp_tmpl);
+            fprintf(stderr, "client_parity_self_test: write failed\n");
+            return 1;
+        }
+        KrConfig scfg;
+        memset(&scfg, 0, sizeof(scfg));
+        int lrc = load_session_file(&scfg, tmp_tmpl);
+        unlink(tmp_tmpl);
+        if (lrc != 0 || !scfg.session_loaded ||
+            strcmp(scfg.session_cookie, "cf_clearance=abc123; foo=bar") != 0 ||
+            strcmp(scfg.matchmaker_cookie, "cf_clearance=mm456") != 0 ||
+            strcmp(scfg.access_token, "at_tok") != 0 ||
+            strcmp(scfg.validation_token, "vt_tok") != 0 ||
+            strcmp(scfg.session_client_key, "ck_key") != 0 ||
+            strcmp(scfg.data_query, "{\"v\":\"ver123\"}") != 0 ||
+            strcmp(scfg.client_version_id, "ver123") != 0 ||
+            strcmp(scfg.client_build, "P2UQp") != 0 ||
+            strcmp(scfg.egress_hint, "direct") != 0) {
+            fprintf(stderr, "client_parity_self_test: session_file parse mismatch\n");
+            return 1;
+        }
+        const char *mm_c = session_cookie_for_host(&scfg, "matchmaker.krunker.io");
+        const char *kr_c = session_cookie_for_host(&scfg, "krunker.io");
+        const char *lb_c = session_cookie_for_host(&scfg, "us-ca-sv-1.krunker.io");
+        if (!mm_c || strcmp(mm_c, "cf_clearance=mm456") != 0 ||
+            !kr_c || strcmp(kr_c, "cf_clearance=abc123; foo=bar") != 0 ||
+            !lb_c || strcmp(lb_c, "cf_clearance=abc123; foo=bar") != 0) {
+            fprintf(stderr, "client_parity_self_test: session host cookie routing mismatch\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int run_self_test(void) {
     if (mp_roundtrip_test() != 0) return 1;
     if (ahnum_test() != 0) return 1;
     if (captured_init_test() != 0) return 1;
     if (ctrl_self_test() != 0) return 1;
+    if (client_parity_self_test() != 0) return 1;
     fprintf(stderr,
-            "kn_krunker self-test: OK (msgpack roundtrip, ahNum trailer, captured init frame, ctrl socket)\n");
+            "kn_krunker self-test: OK (msgpack roundtrip, ahNum trailer, captured init frame, ctrl socket, client parity)\n");
     return 0;
 }
 
@@ -6125,6 +7159,7 @@ static void usage(const char *argv0) {
             "  --generate-token      GET /generate-token, print the ticket and exit\n"
             "  --anonymous-login     get a crucible anonymous accessToken first\n"
             "  --public              full public path: login, token, seek-game, join\n"
+            "  --session-file PATH   load KEY=VALUE session env (default /home/dev/src/krunkbots/c/kn_session.env when readable)\n"
             "  --test-ws PATH        dial the ws url with this path, skip the matchmaker\n"
             "  --warp-pool FILE      pick a healthy WARP egress member from FILE\n"
             "  --crucible-base URL   crucible base (default https://crucible.frvr.com)\n"
@@ -6159,6 +7194,7 @@ int main(int argc, char **argv) {
         signal(SIGINT, SIG_DFL);
         signal(SIGPIPE, SIG_IGN);
     }
+    g_ah_trace = (getenv("KN_AH_TRACE") != NULL) ? 1 : 0;
     KrConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.ws_url = NULL;
@@ -6245,6 +7281,9 @@ int main(int argc, char **argv) {
             cfg.anonymous_login = 1;
         } else if (strcmp(argv[i], "--public") == 0) {
             cfg.public_mode = 1;
+        } else if (strcmp(argv[i], "--session-file") == 0 && i + 1 < argc) {
+            cfg.session_file_explicit = 1;
+            snprintf(cfg.session_file, sizeof(cfg.session_file), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--warp-pool") == 0 && i + 1 < argc) {
             cfg.warp_pool_enabled = 1;
             snprintf(cfg.warp_pool_path, sizeof(cfg.warp_pool_path), "%s", argv[++i]);
@@ -6255,12 +7294,18 @@ int main(int argc, char **argv) {
             snprintf(cfg.crucible_base, sizeof(cfg.crucible_base), "%s", argv[++i]);
     } else if (strcmp(argv[i], "--region") == 0 && i + 1 < argc) {
         snprintf(cfg.region, sizeof(cfg.region), "%s", argv[++i]);
+        cfg.cli_set_mask |= KR_CLI_SET_REGION;
     } else if (strcmp(argv[i], "--access-token") == 0 && i + 1 < argc) {
         snprintf(cfg.access_token, sizeof(cfg.access_token), "%s", argv[++i]);
+        cfg.cli_set_mask |= KR_CLI_SET_ACCESS_TOKEN;
     } else if (strcmp(argv[i], "--validation-token") == 0 && i + 1 < argc) {
         snprintf(cfg.validation_token, sizeof(cfg.validation_token), "%s", argv[++i]);
+        cfg.cli_set_mask |= KR_CLI_SET_VALIDATION_TOKEN;
     } else if (strcmp(argv[i], "--data-query") == 0 && i + 1 < argc) {
         snprintf(cfg.data_query, sizeof(cfg.data_query), "%s", argv[++i]);
+        cfg.cli_set_mask |= KR_CLI_SET_DATA_QUERY;
+    } else if (strcmp(argv[i], "--dry-run") == 0) {
+        cfg.dry_run = 1;
     } else if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) {
             cfg.duration_s = atof(argv[++i]);
         } else {
@@ -6269,6 +7314,44 @@ int main(int argc, char **argv) {
         }
     }
     if (self_test) return run_self_test();
+
+    /* Load --session-file PATH, or default kn_session.env when readable. */
+    if (cfg.session_file_explicit) {
+        if (load_session_file(&cfg, cfg.session_file) != 0) {
+            fprintf(stderr, "error: cannot read session file %s\n", cfg.session_file);
+            return 1;
+        }
+    } else {
+        const char *def_sess = "/home/dev/src/krunkbots/c/kn_session.env";
+        if (access(def_sess, R_OK) == 0) {
+            (void)load_session_file(&cfg, def_sess);
+        }
+    }
+    if (cfg.session_loaded) {
+        if (!cfg.ws_url) cfg.ws_url = "wss://krunker.io/ws";
+        if (!cfg.http_base) cfg.http_base = "https://matchmaker.krunker.io";
+        cfg.public_mode = 1;
+        if (strcasecmp(cfg.egress_hint, "direct") == 0) {
+            cfg.use_proxy = 0;
+            cfg.proxy_url = NULL;
+            cfg.warp_pool_enabled = 0;
+            snprintf(cfg.selected_proxy, sizeof(cfg.selected_proxy), "direct");
+            snprintf(cfg.selected_egress, sizeof(cfg.selected_egress), "direct");
+            log_msg("egress mode: direct (session_file=%s EGRESS_HINT=direct; "
+                    "clearance cookie bound to browser egress IP)",
+                    cfg.session_file);
+        } else {
+            log_msg("egress mode: %s (session_file=%s EGRESS_HINT=%s proxy=%s)",
+                    cfg.use_proxy ? "proxy" : "direct", cfg.session_file,
+                    cfg.egress_hint[0] ? cfg.egress_hint : "(unset)",
+                    (cfg.use_proxy && cfg.proxy_url) ? cfg.proxy_url : "(none)");
+        }
+    } else {
+        log_msg("egress mode: %s (no session_file; proxy=%s warp_pool=%d)",
+                (cfg.use_proxy || cfg.warp_pool_enabled) ? "proxy" : "direct",
+                (cfg.use_proxy && cfg.proxy_url) ? cfg.proxy_url : "(none)",
+                cfg.warp_pool_enabled);
+    }
 
     /* --anonymous-login: get a crucible anonymous accessToken and exit. */
     if (cfg.anonymous_login) {
@@ -6348,9 +7431,13 @@ int main(int argc, char **argv) {
         if (!cfg.validation_token[0]) {
             char turl[600];
             snprintf(turl, sizeof(turl), "%s/generate-token", base);
+            HttpExtraHeaders textra;
+            memset(&textra, 0, sizeof(textra));
+            add_session_cookie_header(&cfg, turl, 1, &textra);
             HttpResp thr;
             memset(&thr, 0, sizeof(thr));
-            if (http_get_ex(turl, cfg.use_proxy ? cfg.proxy_url : NULL, NULL, &thr) == 0 &&
+            if (http_get_ex(turl, cfg.use_proxy ? cfg.proxy_url : NULL,
+                            textra.len ? &textra : NULL, &thr) == 0 &&
                 thr.status == 200) {
                 snprintf(cfg.validation_token, sizeof(cfg.validation_token), "%s", thr.body);
                 char *nl = strpbrk(cfg.validation_token, "\r\n");
@@ -6361,7 +7448,7 @@ int main(int argc, char **argv) {
             }
         }
         if (!cfg.data_query[0]) {
-            snprintf(cfg.data_query, sizeof(cfg.data_query), "{\"v\":\"0QqL4WfzFekBNWPZM9Pkjy5yhF6y0ZOP\"}");
+            kr_load_client_meta(&cfg);
         }
     }
 
@@ -6506,27 +7593,37 @@ int main(int argc, char **argv) {
                 snprintf(tried[n_tried], sizeof(tried[0]), "%s", cfg.selected_egress);
                 n_tried++;
             }
-            int was_captcha_gated = cfg.captcha_gated;
-            if (cfg.captcha_gated) {
-                log_msg("warp pool: egress %s exhausted token-refresh retries, re-picking",
-                        cfg.selected_egress);
-                cfg.captcha_gated = 0;
+            int was_captcha_gated = (rc == 4 || cfg.captcha_gated);
+            if (was_captcha_gated) {
+                int64_t wait_ms = backoff_with_jitter_ms(3, attempt, 30);
+                log_msg("warp pool: egress %s captcha_gated/rate_limited (rc=%d, count=%d), "
+                        "backing off %lldms and re-picking",
+                        cfg.selected_egress, rc, cfg.captcha_gate_count, (long long)wait_ms);
+                sleep_ms(wait_ms);
             } else {
-                log_msg("warp pool: egress %s failed (rc=%d), re-picking", cfg.selected_egress, rc);
+                int64_t wait_ms = backoff_with_jitter_ms(2, attempt, 15);
+                log_msg("warp pool: egress %s failed (rc=%d), backing off %lldms and re-picking",
+                        cfg.selected_egress, rc, (long long)wait_ms);
+                sleep_ms(wait_ms);
             }
 
             char nurl[256], neg[64];
             if (warp_pool_pick(cfg.warp_pool_path, nurl, sizeof(nurl), neg, sizeof(neg), tried,
                                n_tried) != 0) {
-                /* Every pool egress is unusable. The residential proxy is
-                 * the documented fallback, BUT if it is the one that just
-                 * answered CaptchaRequired there is no point going back to
-                 * it, so say so instead of burning a 4x15s retry loop on a
-                 * known-gated IP. */
+                /* All pool egresses have been tried in this cycle. Reset the
+                 * exclusion list, rotate region, and keep the fleet alive with
+                 * jittered backoff instead of stalling or dying on a gate. */
                 if (was_captcha_gated) {
-                    log_msg("warp pool: every healthy egress failed and the residential fallback "
-                            "is captcha gated, giving up on this attempt");
-                    return 1;
+                    char prev[sizeof(cfg.region)];
+                    snprintf(prev, sizeof(prev), "%s", cfg.region);
+                    const char *next_region = rotate_region(cfg.region, sizeof(cfg.region));
+                    int64_t wait_ms = backoff_with_jitter_ms(5, attempt, 30);
+                    log_msg("warp pool: all egresses tried while captcha_gated, rotating region "
+                            "%s -> %s, clearing tried list, backing off %lldms",
+                            prev, next_region, (long long)wait_ms);
+                    n_tried = 0;
+                    sleep_ms(wait_ms);
+                    continue;
                 }
                 log_msg("warp pool: every healthy egress failed, falling back to 127.0.0.1:51680");
                 snprintf(cfg.proxy_url_buf, sizeof(cfg.proxy_url_buf), "http://127.0.0.1:51680");
@@ -6537,17 +7634,11 @@ int main(int argc, char **argv) {
                  * region is unchanged, so rotate the region before using
                  * it. */
                 {
-                    int cur = -1;
-                    for (int i = 0; i < KR_REGION_ROTATION_N; i++) {
-                        if (strcmp(cfg.region, KR_REGION_ROTATION[i]) == 0) {
-                            cur = i;
-                            break;
-                        }
-                    }
-                    int next = (cur < 0) ? 0 : (cur + 1) % KR_REGION_ROTATION_N;
+                    char prev[sizeof(cfg.region)];
+                    snprintf(prev, sizeof(prev), "%s", cfg.region);
+                    const char *next_region = rotate_region(cfg.region, sizeof(cfg.region));
                     log_msg("warp pool: residential fallback, rotating region %s -> %s",
-                            cfg.region, KR_REGION_ROTATION[next]);
-                    snprintf(cfg.region, sizeof(cfg.region), "%s", KR_REGION_ROTATION[next]);
+                            prev, next_region);
                 }
                 {
                     int rc = run_session(&cfg);
@@ -6557,17 +7648,7 @@ int main(int argc, char **argv) {
                      * giving up after one fallback. */
                     log_msg("warp pool: residential fallback also failed (rc=%d), rotating region "
                             "and retrying the pool", rc);
-                    {
-                        int cur = -1;
-                        for (int i = 0; i < KR_REGION_ROTATION_N; i++) {
-                            if (strcmp(cfg.region, KR_REGION_ROTATION[i]) == 0) {
-                                cur = i;
-                                break;
-                            }
-                        }
-                        int next = (cur < 0) ? 0 : (cur + 1) % KR_REGION_ROTATION_N;
-                        snprintf(cfg.region, sizeof(cfg.region), "%s", KR_REGION_ROTATION[next]);
-                    }
+                    rotate_region(cfg.region, sizeof(cfg.region));
                     /* Clear the exclusion list so a healthy egress can be
                      * picked again on this retry. */
                     n_tried = 0;
@@ -6591,33 +7672,50 @@ int main(int argc, char **argv) {
              * re-picked egress lands in the same lobby and gets cut the
              * same way. */
             {
-                int cur = -1;
-                for (int i = 0; i < KR_REGION_ROTATION_N; i++) {
-                    if (strcmp(cfg.region, KR_REGION_ROTATION[i]) == 0) {
-                        cur = i;
-                        break;
-                    }
-                }
-                int next = (cur < 0) ? 0 : (cur + 1) % KR_REGION_ROTATION_N;
-                if (strcmp(cfg.region, KR_REGION_ROTATION[next]) != 0) {
+                char prev[sizeof(cfg.region)];
+                snprintf(prev, sizeof(prev), "%s", cfg.region);
+                const char *next_region = rotate_region(cfg.region, sizeof(cfg.region));
+                if (strcmp(prev, next_region) != 0) {
                     log_msg("warp pool: rotating region %s -> %s to reach a different lobby",
-                            cfg.region, KR_REGION_ROTATION[next]);
-                    snprintf(cfg.region, sizeof(cfg.region), "%s", KR_REGION_ROTATION[next]);
+                            prev, next_region);
                 }
             }
         }
         return 1;
     }
-    for (int custom_retry = 0; custom_retry < 4; custom_retry++) {
+    for (int retry = 0; retry < 6; retry++) {
         int rc = run_session(&cfg);
-        if (rc != 3) return rc;
-        cfg.target_game_id[0] = '\0';
-        cfg.sticky_fallback = 1;
-        snprintf(cfg.sticky_fallback_reason, sizeof(cfg.sticky_fallback_reason),
-                 "rejected_custom_lobby");
-        if (cfg.public_mode) refresh_public_tokens(&cfg);
-        struct timespec ts = {1, 0};
-        nanosleep(&ts, NULL);
+        if (rc == 0) return 0;
+        if (rc == 3) {
+            cfg.target_game_id[0] = '\0';
+            cfg.sticky_fallback = 1;
+            snprintf(cfg.sticky_fallback_reason, sizeof(cfg.sticky_fallback_reason),
+                     "rejected_custom_lobby");
+            if (cfg.public_mode) (void)refresh_public_tokens(&cfg);
+            sleep_ms(backoff_with_jitter_ms(1, 0, 2));
+            continue;
+        }
+        if (rc == 2 || rc == 4) {
+            int64_t wait_ms = backoff_with_jitter_ms(rc == 4 ? 3 : 2, retry, 30);
+            char prev[sizeof(cfg.region)];
+            snprintf(prev, sizeof(prev), "%s", cfg.region);
+            const char *next_region = cfg.region;
+            if (!cfg.session_loaded) {
+                next_region = rotate_region(cfg.region, sizeof(cfg.region));
+            }
+            log_msg("session retry %d/6 after rc=%d (end_reason=%s captcha_gated=%d "
+                    "rate_limited=%d), region %s -> %s, backoff %lldms",
+                    retry + 1, rc, cfg.last_end_reason, cfg.captcha_gated,
+                    cfg.token_refresh_rate_limited, prev, next_region, (long long)wait_ms);
+            sleep_ms(wait_ms);
+            if (cfg.public_mode && rc == 4 && !cfg.token_refresh_rate_limited) {
+                (void)refresh_public_tokens(&cfg);
+            }
+            continue;
+        }
+        return rc;
     }
+    log_msg("session retries exhausted (last rc/end_reason=%s captcha_gated=%d)",
+            cfg.last_end_reason, cfg.captcha_gated);
     return 1;
 }

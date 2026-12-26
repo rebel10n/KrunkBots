@@ -4,7 +4,25 @@ LDFLAGS ?= -lm
 
 .PHONY: all test clean
 
-all: krbot_train kn_sleeper
+all: krbot_train kn_sleeper kn_krunker kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5
+
+# The krunker.io transport. Links OpenSSL for the wss:// path; the standalone
+# build (without c/kn_policy.c) still speaks the full wire protocol and writes
+# real shards, it just does not drive the bot with the policy core.
+KN_KRUNKER_LDLIBS ?= -lssl -lcrypto -lm
+
+kn_krunker: kn_krunker.c
+	$(CC) $(CFLAGS) -o $@ $< $(KN_KRUNKER_LDLIBS)
+
+# Optional: the transport plus the shared Rust policy core (c/kn_policy.c).
+# KR_BOT_CORE is the Rust staticlib built from crates/kr_bot_core.
+#   cargo build --release --manifest-path ../crates/kr_bot_core/Cargo.toml
+KR_BOT_CORE_DIR ?= ../crates/kr_bot_core
+KR_BOT_CORE_LIB ?= $(KR_BOT_CORE_DIR)/target/release/libkr_bot_core.a
+
+kn_krunker_policy: kn_krunker.c kn_policy.c kn_policy.h kn_map_los.c kn_map_los.h $(KR_BOT_CORE_LIB)
+	$(CC) $(CFLAGS) -o $@ kn_krunker.c kn_policy.c kn_map_los.c -I. -I$(KR_BOT_CORE_DIR)/include \
+		$(KR_BOT_CORE_LIB) $(KN_KRUNKER_LDLIBS) -lpthread -ldl
 
 krbot_train: krbot_train.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
@@ -12,8 +30,40 @@ krbot_train: krbot_train.c
 kn_sleeper: kn_sleeper.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
+kn_dataset: kn_dataset.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_dataset.c -lz $(LDFLAGS)
+
+kn_scrape: kn_scrape.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_scrape.c -lz $(LDFLAGS)
+
+kn_promote: kn_promote.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_promote.c $(LDFLAGS)
+
+kn_eval: kn_eval.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_eval.c $(LDFLAGS)
+
+kn_publish: kn_publish.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_publish.c $(LDFLAGS)
+
+kn_spectate: kn_spectate.c
+	$(CC) $(CFLAGS) -o $@ kn_spectate.c -lz $(LDFLAGS)
+
+kn_explore: kn_explore.c kn_explore.h
+	$(CC) $(CFLAGS) -o $@ kn_explore.c -lz $(LDFLAGS)
+
+kn_feed: kn_feed.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_feed.c -lz $(LDFLAGS) -lpthread
+
+kn_behavior_audit: kn_behavior_audit.c kn_common.h
+	$(CC) $(CFLAGS) -o $@ kn_behavior_audit.c $(LDFLAGS)
+
+kn_warp_socks5: kn_warp_socks5.c
+	$(CC) $(CFLAGS) -o $@ kn_warp_socks5.c -lpthread
+
 test: all
 	./kn_sleeper --self-test
+	./kn_krunker --self-test
+	./kn_eval --self-test /var/tmp/krunk-data/aim_training/champion.krbot
 
 clean:
-	rm -f krbot_train kn_sleeper
+	rm -f krbot_train kn_sleeper kn_krunker kn_krunker_policy kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed
