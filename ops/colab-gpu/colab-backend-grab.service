@@ -1,0 +1,11 @@
+[Unit]
+Description=KrunkBots Colab GPU Backend Grabber (T4 -> L4 -> A100 ladder, Rust)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/dev/src/krunkbots/ops/colab-gpu/keepalive/target/release/colab-keepalive grab --port 9222 --file-id 1vGl7sKlnXjZlF0udGLPXIONmr4IRPXSA --log /var/tmp/krunk-data/colab_backend_grab.log
+TimeoutStartSec=120
+Nice=10
+StandardOutput=journal
+StandardError=journal

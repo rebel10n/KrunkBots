@@ -1,0 +1,25 @@
+[Unit]
+Description=krunkbots C11 Bot Pool Supervisor (kn_botd)
+Documentation=file:///home/dev/src/krunkbots/ops/BOT_SERVICE_README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/dev/src/krunkbots
+ExecStartPre=/home/dev/src/krunkbots/c/kn_botd --config /home/dev/src/krunkbots/ops/krunkbots-pool.conf --check-config
+ExecStart=/home/dev/src/krunkbots/c/kn_botd --config /home/dev/src/krunkbots/ops/krunkbots-pool.conf
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do ss -tln | grep -q "127\.0\.0\.1:18910 " && exit 0; sleep 0.2; done; echo "ERROR: kn_botd failed to bind 127.0.0.1:18910" >&2; exit 1'
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+KillMode=mixed
+MemoryHigh=256M
+MemoryMax=512M
+TasksMax=128
+LimitNOFILE=4096
+Environment="HOME=/home/dev"
+Environment="KN_MAP_DIR=/home/dev/src/KrunkNative/assets/maps/official"
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Mirror edge Colab checkpoints to Google Drive every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=2min
+Unit=colab-ckpt-drive-sync.service
+
+[Install]
+WantedBy=timers.target

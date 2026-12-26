@@ -1,0 +1,12 @@
+[Unit]
+Description=Run KrunkBots Pure-C11 Colab GPU Backend Grab Loop every 2 minutes
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=2min
+AccuracySec=10s
+Persistent=true
+Unit=colab-gpu-grab.service
+
+[Install]
+WantedBy=timers.target

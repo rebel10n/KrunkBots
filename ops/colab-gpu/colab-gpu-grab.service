@@ -1,0 +1,11 @@
+[Unit]
+Description=KrunkBots Pure-C11 Colab GPU Backend Grab Loop
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/dev/src/krunkbots/ops/colab-gpu/colab_scheduler grab --config /home/dev/src/krunkbots/ops/colab-gpu/accounts.tsv --log /var/tmp/krunk-data/colab_gpu_grab.log --update-config
+TimeoutStartSec=60
+Nice=10
+StandardOutput=journal
+StandardError=journal

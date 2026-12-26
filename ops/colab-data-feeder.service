@@ -1,0 +1,13 @@
+[Unit]
+Description=Zero-training Colab live-shard enricher, uploader, and archiver (C11, CPU-only nice 15)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+WorkingDirectory=/home/dev/src/krunkbots
+Environment=PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/flock -n -E 0 /var/tmp/krunk-data/aim_training/colab_data_feeder_sh.lock /home/dev/src/krunkbots/c/kn_feed --enrich-workers 8
+StandardOutput=append:/var/tmp/krunk-data/aim_training/colab_data_feeder.log
+StandardError=append:/var/tmp/krunk-data/aim_training/colab_data_feeder.log

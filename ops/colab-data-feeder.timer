@@ -1,0 +1,10 @@
+[Unit]
+Description=Enrich and upload fresh edge_live shards to Google Drive for Colab every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+Unit=colab-data-feeder.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish latest KrunkBots dataset files to edge:/var/lib/krunkbots/data/ every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Unit=krunkbots-data-publish.service
+
+[Install]
+WantedBy=timers.target

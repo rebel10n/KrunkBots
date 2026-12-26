@@ -1,0 +1,12 @@
+[Unit]
+Description=KrunkBots 24/7 Multi-Account Google Colab Auto-Discovery, Keepalive and Rotation Supervisor (Rust)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=-/home/dev/src/krunkbots/ops/colab-gpu/keepalive/target/release/colab-keepalive discover --ports 9222,9223,9224,9225,9226,9321,9301,9302,9303,9304,9311 --accounts /home/dev/src/krunkbots/ops/colab-gpu/accounts.json --log /var/tmp/krunk-data/colab_keepalive.log
+ExecStart=/home/dev/src/krunkbots/ops/colab-gpu/keepalive/target/release/colab-keepalive check --accounts /home/dev/src/krunkbots/ops/colab-gpu/accounts.json --log /var/tmp/krunk-data/colab_keepalive.log --state /var/tmp/krunk-data/colab_keepalive_state.json --timeout-sec 180
+TimeoutStartSec=300
+Nice=10
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,11 @@
+[Unit]
+Description=Zero-training Colab checkpoint evaluator and promoter (C11, 10-seed 5-agent gate + parity + edge push)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/dev/src/krunkbots
+Environment=PATH=/home/dev/.local/bin:/home/dev/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/dev/src/krunkbots/c/kn_promote
+StandardOutput=append:/var/tmp/krunk-data/aim_training/colab_promoter.log
+StandardError=append:/var/tmp/krunk-data/aim_training/colab_promoter.log

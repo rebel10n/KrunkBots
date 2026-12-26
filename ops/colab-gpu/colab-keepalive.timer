@@ -1,0 +1,12 @@
+[Unit]
+Description=Run KrunkBots Multi-Account Colab Keepalive every 2 minutes
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Persistent=true
+Unit=colab-keepalive.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Mirror edge Colab checkpoints to Google Drive worker_{0..4} directories
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+WorkingDirectory=/home/dev/src/krunkbots
+Environment=PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/dev/src/krunkbots/ops/colab-ckpt-drive-sync.sh
+StandardOutput=append:/var/tmp/krunk-data/aim_training/colab_ckpt_drive_sync.log
+StandardError=append:/var/tmp/krunk-data/aim_training/colab_ckpt_drive_sync.log

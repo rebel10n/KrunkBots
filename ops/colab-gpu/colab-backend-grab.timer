@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry Colab GPU backend grab (T4 -> L4 -> A100) every 2 minutes when idle
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=2min
+AccuracySec=15s
+Persistent=true
+Unit=colab-backend-grab.service
+
+[Install]
+WantedBy=timers.target

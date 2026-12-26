@@ -1,0 +1,19 @@
+[Unit]
+Description=holyWisp Loopback Control Proxy for krunkbots (127.0.0.1:18911 -> 127.0.0.1:18910)
+Documentation=file:///home/dev/src/krunkbots/ops/BOT_SERVICE_README.md
+After=network-online.target krunkbots-pool.service
+Wants=krunkbots-pool.service
+
+[Service]
+Type=simple
+ExecStartPre=/home/dev/.local/bin/holywisp --host 127.0.0.1 --port 18911 --workers 2 --nginx-config /home/dev/src/krunkbots/ops/holywisp-bot-control.conf --check-config
+ExecStart=/home/dev/.local/bin/holywisp --host 127.0.0.1 --port 18911 --workers 2 --nginx-config /home/dev/src/krunkbots/ops/holywisp-bot-control.conf
+ExecStartPost=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do ss -tln | grep -q "127\.0\.0\.1:18911 " && exit 0; sleep 0.2; done; echo "ERROR: holywisp-bot-control failed to bind 127.0.0.1:18911" >&2; exit 1'
+Restart=always
+RestartSec=2
+MemoryHigh=64M
+MemoryMax=128M
+Environment="HOME=/home/dev"
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish latest KrunkBots Colab dataset artifacts to edge:/var/lib/krunkbots/data/ (C11)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=15
+WorkingDirectory=/home/dev/src/krunkbots
+Environment=PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/dev/src/krunkbots/c/kn_publish
+StandardOutput=append:/var/tmp/krunk-data/aim_training/krunkbots_data_publish.log
+StandardError=append:/var/tmp/krunk-data/aim_training/krunkbots_data_publish.log
