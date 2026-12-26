@@ -1,0 +1,19 @@
+[package]
+name = "kr_rl_env"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust + C11 RL environment crate sharing one source of truth with c/kn_policy.c and crates/kr_bot_core"
+
+[lib]
+name = "kr_rl_env"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kr-rl-env-bench"
+path = "src/bin/kr_rl_env_bench.rs"
+
+[[bin]]
+name = "krbot_bhop_rl"
+path = "src/bin/krbot_bhop_rl.rs"
+
+[dependencies]
