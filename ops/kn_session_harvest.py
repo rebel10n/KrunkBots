@@ -13,7 +13,7 @@ import os
 import re
 import sys
 
-sys.path.insert(0, "/home/dev/src/krunkbots/ops")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kn_cdp import Session, list_targets  # noqa: E402
 
 OUT = "/home/dev/src/krunkbots/c/kn_session.env"
