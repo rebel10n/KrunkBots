@@ -976,6 +976,24 @@ static void usage(const char *prog) {
             prog);
 }
 
+/* Accept either a positive integer count ("3") or a comma-separated list ("101,202,303"). */
+static int parse_seeds_arg(const char *arg) {
+    if (!arg || !arg[0]) return 1;
+    if (strchr(arg, ',')) {
+        int count = 0;
+        const char *p = arg;
+        while (*p) {
+            while (*p == ' ' || *p == '\t' || *p == ',') p++;
+            if (!*p) break;
+            count++;
+            while (*p && *p != ',') p++;
+        }
+        return (count > 0) ? count : 1;
+    }
+    int n = atoi(arg);
+    return (n > 0) ? n : 1;
+}
+
 static int run_serve_loop(void) {
     char line[4096];
     while (fgets(line, sizeof(line), stdin)) {
@@ -1000,7 +1018,7 @@ static int run_serve_loop(void) {
             continue;
         }
         const char *model_path = toks[0];
-        int seeds = atoi(toks[1]);
+        int seeds = parse_seeds_arg(toks[1]);
         float duration_s = (float)atof(toks[2]);
         float hz = (float)atof(toks[3]);
         int opponents = atoi(toks[4]);
@@ -1037,7 +1055,7 @@ int main(int argc, char **argv) {
         if ((strcmp(argv[i], "--model") == 0 || strcmp(argv[i], "--weights") == 0) && i + 1 < argc) {
             model_path = argv[++i];
         } else if (strcmp(argv[i], "--seeds") == 0 && i + 1 < argc) {
-            seeds = atoi(argv[++i]);
+            seeds = parse_seeds_arg(argv[++i]);
         } else if (strcmp(argv[i], "--duration") == 0 && i + 1 < argc) {
             duration_s = (float)atof(argv[++i]);
         } else if (strcmp(argv[i], "--hz") == 0 && i + 1 < argc) {
