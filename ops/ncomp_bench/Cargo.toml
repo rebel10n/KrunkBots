@@ -1,0 +1,23 @@
+[package]
+name = "ncomp-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Canonical benchmark harness, Brotli sweep, profiler, and optimization A/B runner for kr-ncomp"
+
+[[bin]]
+name = "ncomp-bench"
+path = "src/main.rs"
+
+[dependencies]
+kr-ncomp = { path = "/home/dev/src/krunker-rs/crates/kr-ncomp" }
+brotli = "8.0"
+brotli-decompressor = "5.0"
+crc32fast = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+debug = true
+lto = "thin"
+codegen-units = 1

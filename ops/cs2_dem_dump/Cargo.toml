@@ -1,0 +1,20 @@
+[package]
+name = "cs2_dem_dump"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust CS2 .dem to c11_krunker_v3 JSONL + match stats CLI using LaihoE/demoparser v0.42.2"
+
+[[bin]]
+name = "cs2-dem-dump"
+path = "src/main.rs"
+
+[dependencies]
+ahash = "0.8"
+parser = { git = "https://github.com/LaihoE/demoparser.git", tag = "v0.42.2" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

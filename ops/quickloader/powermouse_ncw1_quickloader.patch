@@ -1,0 +1,146 @@
+# NCW1 / kr-ncomp Quick Loader Integration Patch Proposal for powerMouse
+# Target repo: /home/dev/src/powermouse (NOT applied in place while js2wasm_runner rebuild is active)
+# Wire compatibility: backward-compatible with Page Bundle v1 (u8 flags all 8 bits used: 1<<0..1<<7).
+# Negotiation: client sends header `X-PB-Accept-Codec: ncomp` inside PageBundleRequest.headers
+# (old edges ignore unknown request headers and fall back to Brotli/Gzip/Raw).
+# Response frame encoding byte: ENCODING_NCOMP = 3 (PB_ENCODING_NCOMP = 3).
+
+--- a/rust/stomp-edge/src/wire.rs
++++ b/rust/stomp-edge/src/wire.rs
+@@ -42,6 +42,10 @@ pub const ENCODING_RAW: u8 = 0;
+ pub const ENCODING_GZIP: u8 = 1;
+ /// Payload is a Brotli stream; decoded length is capped by the receiver.
+ pub const ENCODING_BROTLI: u8 = 2;
++/// Payload is an NCOMP1/NCW1 container; decoded length is capped by the receiver (32 MiB).
++pub const ENCODING_NCOMP: u8 = 3;
++/// In-band PageBundleRequest header advertising NCW1/kr-ncomp support under Wire v1.
++pub const HEADER_ACCEPT_CODEC: &str = "x-pb-accept-codec";
+ 
+ pub const FNV1A_64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+ pub const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+--- a/rust/stomp-edge/src/compress.rs
++++ b/rust/stomp-edge/src/compress.rs
+@@ -13,8 +13,8 @@ use flate2::write::GzEncoder;
+ use flate2::Compression;
+ 
+ use crate::wire::{
+-    BundleEntry, ENCODING_BROTLI, ENCODING_GZIP, ENCODING_RAW, ENTRY_CSS, ENTRY_DOM_SNAPSHOT,
+-    ENTRY_FONT, ENTRY_HTML, ENTRY_ICON, ENTRY_JS, ENTRY_STATE_HYDRATE,
++    BundleEntry, ENCODING_BROTLI, ENCODING_GZIP, ENCODING_NCOMP, ENCODING_RAW, ENTRY_CSS,
++    ENTRY_DOM_SNAPSHOT, ENTRY_FONT, ENTRY_HTML, ENTRY_ICON, ENTRY_JS, ENTRY_STATE_HYDRATE,
+ };
+ 
+ /// Brotli quality used when the config does not say (5 is the measured knee:
+@@ -28,6 +28,7 @@ pub enum EntryCodec {
+     Raw,
+     Gzip(u32),
+     Brotli(u32),
++    Ncomp(u32),
+ }
+ /// Payloads below this size stay raw: the frame header costs more than it saves.
+ pub const MIN_COMPRESS_BYTES: usize = 256;
+@@ -132,8 +133,10 @@ pub fn compress_entry_with(entry: &BundleEntry, codec: EntryCodec) -> Option<Bun
+         EntryCodec::Raw => return None,
+         EntryCodec::Gzip(lvl) if lvl == 0 => return None,
+         EntryCodec::Brotli(q) if q == 0 => return None,
++        EntryCodec::Ncomp(q) if q == 0 => return None,
+         EntryCodec::Gzip(_) => ENCODING_GZIP,
+         EntryCodec::Brotli(_) => ENCODING_BROTLI,
++        EntryCodec::Ncomp(_) => ENCODING_NCOMP,
+     };
+     if entry.encoding != ENCODING_RAW || entry.payload.len() < MIN_COMPRESS_BYTES {
+         return None;
+@@ -148,6 +151,14 @@ pub fn compress_entry_with(entry: &BundleEntry, codec: EntryCodec) -> Option<Bun
+     let packed = match codec {
+         EntryCodec::Brotli(q) => brotli_compress(&entry.payload, q),
+         EntryCodec::Gzip(lvl) => gzip_compress(&entry.payload, lvl),
++        EntryCodec::Ncomp(q) => {
++            let asset_type = if entry.entry_type == ENTRY_CSS {
++                kr_ncomp::AssetType::StyleCss
++            } else if entry.content_type.contains("svg") {
++                kr_ncomp::AssetType::IconSvg
++            } else if entry.content_type.contains("json") || entry.entry_type == ENTRY_STATE_HYDRATE {
++                kr_ncomp::AssetType::MapJson
++            } else {
++                kr_ncomp::AssetType::Generic
++            };
++            let opts = kr_ncomp::EncodeOptions { quality: q.clamp(1, 11), ..Default::default() };
++            kr_ncomp::encode_single_file(&entry.final_url, &entry.payload, asset_type, &opts)
++        }
+         EntryCodec::Raw => return None,
+     };
+     // Text must save 5 percent, binary font and icon payloads 10 percent
+@@ -201,6 +212,21 @@ pub fn decompress_entry(entry: &BundleEntry) -> Result<BundleEntry, &'static str
+                 payload,
+             })
+         }
++        ENCODING_NCOMP => {
++            let payload = kr_ncomp::decode_single_file(&entry.payload, None)
++                .map_err(|_| "invalid ncomp stream")?;
++            if payload.len() > MAX_DECODED_ENTRY_BYTES {
++                return Err("ncomp entry exceeds decoded size cap");
++            }
++            Ok(BundleEntry {
++                entry_type: entry.entry_type,
++                encoding: ENCODING_RAW,
++                status: entry.status,
++                url_hash: entry.url_hash,
++                final_url: entry.final_url.clone(),
++                content_type: entry.content_type.clone(),
++                headers: entry.headers.clone(),
++                payload,
++            })
++        }
+         _ => Err("unsupported entry encoding"),
+     }
+ }
+
+--- a/rust/stomp-edge/src/bundler.rs
++++ b/rust/stomp-edge/src/bundler.rs
+@@ -863,8 +863,13 @@ pub fn bundle_page_with_ws<F, E>(
+         );
+     }
+ 
+-    // Negotiate entry codec: prefer Brotli when both are offered, fall back to Gzip, else Raw.
+-    let entry_codec = if (req.flags & FLAG_BROTLI) != 0 && config.brotli_quality > 0 {
++    // Negotiate entry codec: prefer NCW1/ncomp when client advertises X-PB-Accept-Codec: ncomp,
++    // else Brotli when FLAG_BROTLI is set, else Gzip, else Raw.
++    let want_ncomp = req.headers.iter().any(|(k, v)| {
++        k.eq_ignore_ascii_case(crate::wire::HEADER_ACCEPT_CODEC)
++            && v.to_ascii_lowercase().contains("ncomp")
++    });
++    let entry_codec = if want_ncomp && config.brotli_quality > 0 {
++        EntryCodec::Ncomp(config.brotli_quality.max(9))
++    } else if (req.flags & FLAG_BROTLI) != 0 && config.brotli_quality > 0 {
+         EntryCodec::Brotli(config.brotli_quality)
+     } else if (req.flags & FLAG_GZIP) != 0 && config.gzip_level > 0 {
+         EntryCodec::Gzip(config.gzip_level)
+
+--- a/src/edgeBundleWire.ts
++++ b/src/edgeBundleWire.ts
+@@ -70,6 +70,8 @@ export const PB_ENCODING_GZIP = 1;
+ /** Payload is a Brotli stream. */
+ export const PB_ENCODING_BROTLI = 2;
++/** Payload is an NCOMP1/NCW1 container decoded via lazy `kr_ncomp_wasm_bg.wasm`. */
++export const PB_ENCODING_NCOMP = 3;
+ /** Most bytes one entry may inflate to; a larger stream is a decompression bomb. */
+ export const PB_MAX_DECODED_ENTRY_BYTES = 32 * 1024 * 1024;
+ 
+@@ -1552,6 +1554,15 @@ export async function inflatePageBundleEntry(
+ 			: await decompressBrotliWasm(entry.payload, maxBytes);
+ 		return { ...entry, encoding: PB_ENCODING_RAW, payload };
+ 	}
++	if (entry.encoding === PB_ENCODING_NCOMP) {
++		const mod = await loadNcompWasm();
++		const payload = mod.decode_file(entry.payload);
++		if (payload.byteLength > maxBytes) {
++			throw new RangeError(
++				`Page bundle ncomp entry inflates past ${maxBytes} bytes`,
++			);
++		}
++		return { ...entry, encoding: PB_ENCODING_RAW, payload };
++	}
+ 	throw new RangeError(
+ 		`Unsupported page bundle entry encoding ${entry.encoding}`,
+ 	);

@@ -1,0 +1,39 @@
+# Safe Edge-Local Direct-Route Patch Proposal for holyWisp (`src/apps/stomp.c`)
+# Target repo: /home/dev/src/holyWisp (NOT applied in place while Roblox/studio_decomp edits are active)
+#
+# Problem: `host_egress_check_addr` (src/server/stomp_edge.c:121-137) intentionally blocks
+# non-public-unicast IPs (SSRF protection). When `/_pb` is asked to bundle an edge-local
+# hosted domain (`krunk.io`, `pages.eli.gift`, `fracit.al`, `cloaks-fracital` domains),
+# DNS resolves to the edge host's own internal/loopback IP and `/_pb` returns HTTP 502.
+#
+# Safe Fix: NEVER weaken `host_egress_check_addr` for arbitrary private IPs. Instead,
+# recognize configured edge-local vhosts in `stomp.c` and return `X-Stomp-Edge-Route: direct`
+# (HTTP 307 or internal static/app dispatch) so clients fetch those sites directly from
+# holyWisp's local static/app handler with zero SSRF exposure.
+
+--- a/src/apps/stomp.c
++++ b/src/apps/stomp.c
+@@ -2349,6 +2349,24 @@ static int stomp_handle_http(void *state, const hw_app_http_req *req, hw_app_htt
+ 	// Obscured HTTP/3 / H2 / H1.1 Page Bundle POST bridge (same binary wire format as Wisp stream 0x05).
+ 	if (strcmp(req->path, "/stomp/pb") == 0 || strcmp(req->path, "/_pb") == 0) {
+ 		atomic_fetch_add(&st->requests, 1);
++		// Edge-local vhosts must not hairpin through SSRF-guarded external egress (`host_egress_check_addr`).
++		// Signal clients to use holyWisp's direct static/app route when X-PB-Target-Host matches a local site.
++		const char *pb_host = req_hdr(req, "X-PB-Target-Host");
++		if (pb_host && (strcmp(pb_host, "krunk.io") == 0 || strcmp(pb_host, "fracit.al") == 0 ||
++		                strcmp(pb_host, "pages.eli.gift") == 0 ||
++		                strcmp(pb_host, "abelefamilyfoundation.org") == 0 ||
++		                strcmp(pb_host, "caregiverhealth.org") == 0 ||
++		                strcmp(pb_host, "catamounthealth.org") == 0 ||
++		                strcmp(pb_host, "coopsa.org") == 0)) {
++			add_hdr(resp, "Cache-Control: no-store");
++			add_hdr(resp, "X-Stomp-Edge-Route: direct");
++			add_hdr(resp, "X-Content-Type-Options: nosniff");
++			hw_app_http_resp_set_json(
++			    resp, 200,
++			    "{\"route\":\"direct\",\"reason\":\"edge_local_vhost\",\"ssrf_guard\":\"intact\"}\n");
++			return 1;
++		}
+ 		add_hdr(resp, "Cache-Control: no-store");
+ 		add_hdr(resp, "X-Content-Type-Options: nosniff");
+ 		if (strcmp(req->method, "POST") != 0) {

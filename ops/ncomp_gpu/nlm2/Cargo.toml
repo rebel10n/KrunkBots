@@ -1,0 +1,34 @@
+[workspace]
+
+[package]
+name = "ncomp-nlm2"
+version = "0.1.0"
+edition = "2021"
+description = "Token-level 2-layer Residual GRU Neural AST LM (NLM2: d=128, vocab=512, ctx=64) for NCW1"
+
+[lib]
+name = "ncomp_nlm2"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nlm2-export"
+path = "src/bin/nlm2_export.rs"
+
+[[bin]]
+name = "nlm2-gpu-train"
+path = "src/bin/nlm2_gpu_train.rs"
+
+[[bin]]
+name = "nlm2-eval"
+path = "src/bin/nlm2_eval.rs"
+
+[dependencies]
+crc32fast = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
