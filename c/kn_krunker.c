@@ -1713,6 +1713,7 @@ typedef struct {
     int last_sent_shoot;
     int last_sent_ads;
     int last_sent_reload;
+    uint64_t ads_ticks;
     int keepalive_pulse;
     /* ADD_CHAT ("ch") / ADD_CHAT_I18N ("chi") counters and recent chat ring. */
     uint64_t chat_frames;
@@ -2447,6 +2448,7 @@ static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
     st->input_dt_accum = eff_dt - (double)dt_i;
     st->last_sent_shoot = shoot ? 1 : 0;
     st->last_sent_ads = ads ? 1 : 0;
+    if (st->last_sent_ads) st->ads_ticks++;
     st->last_sent_reload = reload ? 1 : 0;
     char dts[32];
     snprintf(dts, sizeof(dts), "%d", dt_i);
@@ -3015,7 +3017,6 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
                     buf_appendf(line, sizeof(line), &off, ",\"killer_name\":\"%s\"", esc_kn);
                 }
             }
-            buf_appendf(line, sizeof(line), &off, ",\"ads\":%d", st->last_ads ? 1 : 0);
         }
 
         buf_appendf(line, sizeof(line), &off, ",\"raw_frames\":[");
@@ -5058,6 +5059,7 @@ static void write_summary(const KrConfig *cfg, KrState *st, const char *shard_pa
     fprintf(fp, "  \"decode_errors\": %llu,\n", (unsigned long long)st->decode_errors);
     fprintf(fp, "  \"kills_seen\": %llu,\n", (unsigned long long)st->kills_seen);
     fprintf(fp, "  \"policy_driven\": %llu,\n", (unsigned long long)st->policy_driven);
+    fprintf(fp, "  \"ads_ticks\": %llu,\n", (unsigned long long)st->ads_ticks);
     fprintf(fp, "  \"damage_seen\": %llu,\n", (unsigned long long)st->damage_seen);
     {
         double rmin, rmed, rp95, rmax;
