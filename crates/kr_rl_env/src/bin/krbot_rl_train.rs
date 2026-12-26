@@ -4,11 +4,310 @@ use kr_rl_env::{
     DEFAULT_CHAMPION_WEIGHTS, DEFAULT_CS2_KRDEMO, EVAL_SEEDS_10, OBS_DIM,
 };
 use std::env;
+use std::ffi::{c_char, c_int, c_void, CString};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const DEFAULT_ARENA_LIB: &str = "/home/dev/src/krunkbots/c/libkn_arena_bench.so";
+const DEFAULT_ARENA_BIN: &str = "/home/dev/src/krunkbots/c/kn_arena_bench";
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn dlclose(handle: *mut c_void) -> c_int;
+}
+
+const RTLD_LAZY: c_int = 0x1;
+const RTLD_LOCAL: c_int = 0x0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+struct ArenaBatchResult {
+    dec_wr: f64,
+    wr: f64,
+    kd: f64,
+    shots_per_match: f64,
+    wr_train: f64,
+    wr_heldout: f64,
+    elapsed_ms: f64,
+    self_kills: c_int,
+    self_deaths: c_int,
+    matches: c_int,
+    vis_seen: c_int,
+    mute_fail: c_int,
+}
+
+type ArenaEvalBatchFn = unsafe extern "C" fn(
+    model_path: *const c_char,
+    seeds: c_int,
+    duration_s: f32,
+    hz: f32,
+    opponents: c_int,
+    run_hard: c_int,
+    run_expert: c_int,
+    run_train: c_int,
+    run_heldout: c_int,
+    map_dir: *const c_char,
+    out: *mut ArenaBatchResult,
+) -> c_int;
+
+#[derive(Clone, Copy, Debug)]
+struct ArenaConfig {
+    seeds: i32,
+    duration_s: f32,
+    hz: f32,
+    opponents: i32,
+    run_hard: i32,
+    run_expert: i32,
+    run_train: i32,
+    run_heldout: i32,
+}
+
+struct ArenaServer {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl Drop for ArenaServer {
+    fn drop(&mut self) {
+        let _ = writeln!(self.stdin, "QUIT");
+        let _ = self.stdin.flush();
+        let _ = self.child.wait();
+    }
+}
+
+enum ArenaBackend {
+    Lib {
+        handle: *mut c_void,
+        eval_fn: ArenaEvalBatchFn,
+    },
+    Serve(Mutex<ArenaServer>),
+}
+
+struct ArenaOracle {
+    backend: ArenaBackend,
+    path: String,
+}
+
+// Both backends serialize access (`g_arena_mutex` inside C or `Mutex<ArenaServer>` in Rust).
+unsafe impl Send for ArenaOracle {}
+unsafe impl Sync for ArenaOracle {}
+
+impl Drop for ArenaOracle {
+    fn drop(&mut self) {
+        if let ArenaBackend::Lib { handle, .. } = self.backend {
+            if !handle.is_null() {
+                unsafe {
+                    let _ = dlclose(handle);
+                }
+            }
+        }
+    }
+}
+
+impl ArenaOracle {
+    fn open(lib_path: &str) -> Result<Self, String> {
+        let c_path = CString::new(lib_path).map_err(|_| "invalid arena lib path".to_string())?;
+        let sym_name = CString::new("kn_arena_eval_batch").unwrap();
+        let handle = unsafe { dlopen(c_path.as_ptr(), RTLD_LAZY | RTLD_LOCAL) };
+        if handle.is_null() {
+            return Err(format!("dlopen({lib_path}) failed"));
+        }
+        let sym = unsafe { dlsym(handle, sym_name.as_ptr()) };
+        if sym.is_null() {
+            unsafe {
+                let _ = dlclose(handle);
+            }
+            return Err(format!("dlsym(kn_arena_eval_batch) missing in {lib_path}"));
+        }
+        let eval_fn: ArenaEvalBatchFn = unsafe { std::mem::transmute(sym) };
+        Ok(Self {
+            backend: ArenaBackend::Lib { handle, eval_fn },
+            path: lib_path.to_string(),
+        })
+    }
+
+    fn open_server(bin_path: &str) -> Result<Self, String> {
+        let mut child = Command::new(bin_path)
+            .arg("--serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| format!("spawn {bin_path} --serve: {e}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "arena server missing stdin".to_string())?;
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .ok_or_else(|| "arena server missing stdout".to_string())?,
+        );
+        Ok(Self {
+            backend: ArenaBackend::Serve(Mutex::new(ArenaServer {
+                child,
+                stdin,
+                stdout,
+            })),
+            path: format!("{bin_path} --serve"),
+        })
+    }
+
+    fn eval_file(
+        &self,
+        model_path: &Path,
+        cfg: &ArenaConfig,
+        map_dir: Option<&str>,
+    ) -> Result<(c_int, ArenaBatchResult), String> {
+        match &self.backend {
+            ArenaBackend::Lib { eval_fn, .. } => {
+                let model_str = model_path.to_string_lossy();
+                let c_model =
+                    CString::new(model_str.as_ref()).map_err(|_| "invalid model path".to_string())?;
+                let c_map_dir = match map_dir {
+                    Some(m) if !m.is_empty() => Some(CString::new(m).map_err(|_| "invalid map_dir")?),
+                    _ => None,
+                };
+                let mut res = ArenaBatchResult::default();
+                let rc = unsafe {
+                    eval_fn(
+                        c_model.as_ptr(),
+                        cfg.seeds,
+                        cfg.duration_s,
+                        cfg.hz,
+                        cfg.opponents,
+                        cfg.run_hard,
+                        cfg.run_expert,
+                        cfg.run_train,
+                        cfg.run_heldout,
+                        c_map_dir.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+                        &mut res,
+                    )
+                };
+                if rc == -1 {
+                    return Err("kn_arena_eval_batch returned error (-1)".to_string());
+                }
+                Ok((rc, res))
+            }
+            ArenaBackend::Serve(srv_mu) => {
+                let mut srv = srv_mu
+                    .lock()
+                    .map_err(|_| "arena server mutex poisoned".to_string())?;
+                let md = map_dir.unwrap_or("");
+                writeln!(
+                    srv.stdin,
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    model_path.display(),
+                    cfg.seeds,
+                    cfg.duration_s,
+                    cfg.hz,
+                    cfg.opponents,
+                    cfg.run_hard,
+                    cfg.run_expert,
+                    cfg.run_train,
+                    cfg.run_heldout,
+                    md
+                )
+                .map_err(|e| format!("write arena server: {e}"))?;
+                srv.stdin
+                    .flush()
+                    .map_err(|e| format!("flush arena server: {e}"))?;
+                let mut line = String::new();
+                let n = srv
+                    .stdout
+                    .read_line(&mut line)
+                    .map_err(|e| format!("read arena server: {e}"))?;
+                if n == 0 {
+                    return Err("arena server EOF".to_string());
+                }
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                if parts.len() < 13 {
+                    return Err(format!("malformed arena server response: {line:?}"));
+                }
+                let rc: c_int = parts[0].parse().map_err(|_| "bad rc")?;
+                if rc == -1 {
+                    return Err("kn_arena_eval_batch returned error (-1)".to_string());
+                }
+                let res = ArenaBatchResult {
+                    wr: parts[1].parse().map_err(|_| "bad wr")?,
+                    dec_wr: parts[2].parse().map_err(|_| "bad dec_wr")?,
+                    kd: parts[3].parse().map_err(|_| "bad kd")?,
+                    shots_per_match: parts[4].parse().map_err(|_| "bad spm")?,
+                    wr_train: parts[5].parse().map_err(|_| "bad wr_train")?,
+                    wr_heldout: parts[6].parse().map_err(|_| "bad wr_heldout")?,
+                    self_kills: parts[7].parse().map_err(|_| "bad kills")?,
+                    self_deaths: parts[8].parse().map_err(|_| "bad deaths")?,
+                    matches: parts[9].parse().map_err(|_| "bad matches")?,
+                    vis_seen: parts[10].parse().map_err(|_| "bad vis_seen")?,
+                    mute_fail: parts[11].parse().map_err(|_| "bad mute_fail")?,
+                    elapsed_ms: parts[12].parse().map_err(|_| "bad elapsed_ms")?,
+                };
+                Ok((rc, res))
+            }
+        }
+    }
+
+    fn score_result_for_role(
+        rc: c_int,
+        res: &ArenaBatchResult,
+        opponents: i32,
+        role: TrainRole,
+    ) -> f64 {
+        if rc == 3
+            || res.mute_fail != 0
+            || (opponents >= 4 && res.vis_seen != 0 && res.shots_per_match == 0.0)
+        {
+            return f64::NEG_INFINITY;
+        }
+        let overfit = if (res.wr_heldout - res.wr_train).abs() >= 0.15 {
+            1.0
+        } else {
+            0.0
+        };
+        match role {
+            TrainRole::General => {
+                45.0 * res.wr
+                    + 25.0 * res.dec_wr
+                    + 15.0 * res.kd.min(5.0)
+                    + 0.05 * res.shots_per_match.min(100.0)
+                    - 10.0 * overfit
+            }
+            TrainRole::Point => {
+                35.0 * res.wr
+                    + 30.0 * res.dec_wr
+                    + 22.0 * res.kd.min(5.0)
+                    + 0.08 * res.shots_per_match.min(100.0)
+                    - 10.0 * overfit
+            }
+            TrainRole::Support => {
+                50.0 * res.wr
+                    + 25.0 * res.dec_wr
+                    + 12.0 * res.kd.min(5.0)
+                    + 0.10 * res.shots_per_match.min(100.0)
+                    - 10.0 * overfit
+            }
+            TrainRole::Flank => {
+                40.0 * res.wr
+                    + 25.0 * res.dec_wr
+                    + 16.0 * res.kd.min(5.0)
+                    + 0.05 * res.shots_per_match.min(100.0)
+                    - 10.0 * overfit
+            }
+        }
+    }
+}
+
+const DEFAULT_SEED_WEIGHTS: &str = "/var/tmp/krunk-data/aim_training/champion_beats_kn.krbot";
+const PFSP_MIN_WEIGHT: f64 = 0.05;
+const PFSP_POWER: f64 = 2.0;
+const MAX_LEAGUE_OPPONENTS: usize = 8;
 
 const HARNESS_FULL_SEEDS: &str = "101,202,303,404,505,606,707,808,909,1010";
 const HARNESS_FULL_TICKS: usize = 900;
@@ -60,12 +359,122 @@ impl TrainMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrainRole {
+    General,
+    Point,
+    Support,
+    Flank,
+}
+
+impl TrainRole {
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "general" => Ok(Self::General),
+            "point" => Ok(Self::Point),
+            "support" => Ok(Self::Support),
+            "flank" => Ok(Self::Flank),
+            other => Err(format!(
+                "invalid --role '{other}' (expected general|point|support|flank)"
+            )),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Point => "point",
+            Self::Support => "support",
+            Self::Flank => "flank",
+        }
+    }
+
+    fn artifact_stem(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Point => "point_duelist",
+            Self::Support => "support_crossfire",
+            Self::Flank => "flank_bhop",
+        }
+    }
+
+    #[inline]
+    fn shape_krunker_reward(self, rb: &RewardBreakdown, st: &EpisodeStats) -> f64 {
+        match self {
+            Self::General => rb.total,
+            Self::Point => {
+                rb.total
+                    + 0.60 * rb.kills
+                    + 0.50 * rb.damage_dealt
+                    + 0.45 * rb.aim_convergence
+                    + 0.35 * rb.shot_accuracy
+                    + 0.35 * rb.hit_rate
+                    + 0.35 * rb.first_shot_latency
+                    + 0.30 * rb.time_to_contact
+                    + 0.50 * (st.headshots as f64)
+            }
+            Self::Support => {
+                rb.total
+                    + 0.70 * rb.survival
+                    + 0.60 * rb.objective_progress
+                    + 0.40 * rb.time_to_objective
+                    + 0.55 * rb.positioning_aux
+                    + 0.45 * rb.corner_clearing
+                    + 0.40 * rb.damage_taken
+                    + 0.40 * rb.deaths
+                    + 0.35 * rb.shot_volume
+                    + 0.30 * rb.alive_and_engaged
+            }
+            Self::Flank => {
+                rb.total
+                    + 0.75 * rb.bhop_speed
+                    + 0.60 * rb.movement_efficiency
+                    + 0.65 * rb.map_coverage
+                    + 0.60 * rb.combat_while_moving
+                    + 0.35 * rb.corner_clearing
+                    + 0.35 * rb.stuck_penalty
+                    + 0.25 * st.max_bhop_chain.min(10.0)
+            }
+        }
+    }
+
+    fn best_filename(self, mode: TrainMode) -> String {
+        match self {
+            Self::General => format!("krbot_rl_{}_best.krbot", mode.as_str()),
+            _ => format!("{}.krbot", self.artifact_stem()),
+        }
+    }
+
+    fn epoch_filename(self, mode: TrainMode, round: usize, epoch: usize) -> String {
+        match self {
+            Self::General => format!(
+                "krbot_rl_{}_r{:03}_epoch{:02}.krbot",
+                mode.as_str(),
+                round,
+                epoch
+            ),
+            _ => format!(
+                "krbot_rl_{}_{}_r{:03}_epoch{:02}.krbot",
+                mode.as_str(),
+                self.artifact_stem(),
+                round,
+                epoch
+            ),
+        }
+    }
+}
+
 struct Config {
     init_weights: String,
+    init_source: &'static str,
     cs2_krdemo: String,
     map_dir: Option<String>,
     out_dir: PathBuf,
+    inbox_dir: Option<PathBuf>,
+    league_dir: Option<PathBuf>,
     mode: TrainMode,
+    role: TrainRole,
+    rounds: usize,
     epochs: usize,
     pop_size: usize,
     sigma: f32,
@@ -78,6 +487,10 @@ struct Config {
     harness_seeds: String,
     harness_ticks: usize,
     harness_weight: f32,
+    arena_lib: Option<String>,
+    arena_bin: Option<String>,
+    arena_cfg: ArenaConfig,
+    arena_weight: f32,
     post_url: Option<String>,
     worker_id: String,
     wave_tag: String,
@@ -87,18 +500,42 @@ fn arg_val(args: &[String], flag: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone())
 }
 
+fn resolve_init_weights(explicit: Option<String>) -> (String, &'static str) {
+    if let Some(p) = explicit {
+        return (p, "cli");
+    }
+    if Path::new(DEFAULT_SEED_WEIGHTS).is_file() {
+        return (DEFAULT_SEED_WEIGHTS.to_string(), "champion_beats_kn");
+    }
+    if Path::new(DEFAULT_CHAMPION_WEIGHTS).is_file() {
+        return (DEFAULT_CHAMPION_WEIGHTS.to_string(), "fallback_champion");
+    }
+    (DEFAULT_SEED_WEIGHTS.to_string(), "missing_default")
+}
+
+fn unix_now_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn print_help() {
-    println!("krbot-rl-train: Pure Rust + C11 Antithetic NES trainer for KRBOT1 (15,438 params)");
-    println!("  --init-weights <path>    Initial KRBOT1 weights (default champion.krbot)");
+    println!("krbot-rl-train: Pure Rust + C11 Antithetic NES + PFSP League trainer for KRBOT1 (15,438 params)");
+    println!("  --init-weights <path>    Initial KRBOT1 weights (default champion_beats_kn.krbot, fallback champion.krbot)");
     println!("  --cs2-krdemo <path>      CS2 KRDEMO1 shard path");
     println!("  --map-dir <path>         Optional map geometry dir (default KN_MAP_DIR)");
     println!("  --out-dir <dir>          Output directory for epoch .krbot checkpoints");
+    println!("  --inbox-dir <dir>        Optional local inbox dir for timestamped candidate .krbot emission (Track D)");
+    println!("  --league-dir <dir>       Optional PFSP league dir of past champion .krbot opponents");
     println!("  --mode <m>               krunker|cs2|kewl|roblox|multi (default multi)");
-    println!("  --epochs <N>             Number of NES epochs (default 12)");
+    println!("  --role <r>               general|point|support|flank reward-shaping preset (default general)");
+    println!("  --rounds <N>             Training rounds, 0 = continuous 24/7 loop (default 1)");
+    println!("  --epochs <N>             Number of NES epochs per round (default 12)");
     println!("  --pop-size <N>           Population size, rounded to even >=2 (default 24)");
     println!("  --sigma <F>              NES perturbation std (default 0.015)");
     println!("  --lr <F>                 Adam learning rate (default 0.008)");
-    println!("  --anchor-decay <F>       L2 anchor pull toward init weights (default 0.0005)");
+    println!("  --anchor-decay <F>       L2 anchor pull toward init weights (default 0.0)");
     println!("  --threads <N>            Worker threads (default CPU count)");
     println!("  --seed <U64>             RNG seed (default 20261225)");
     println!("  --train-seeds <N>        Seeds per candidate rollout, 1..=10 (default 5)");
@@ -106,9 +543,18 @@ fn print_help() {
     println!("  --harness-seeds <csv>    Inner NES harness seeds (default 101,202,303)");
     println!("  --harness-ticks <N>      Inner NES harness ticks (default 450; epoch-end uses 10-seed 900)");
     println!("  --harness-weight <F>     Weight on harness_score vs rl_env reward (default 0.75)");
+    println!("  --arena-lib <path>       Optional libkn_arena_bench.so for zero-subprocess in-process C11 oracle");
+    println!("  --arena-bin <path>       Optional kn_arena_bench binary for persistent --serve oracle (zero fork per candidate)");
+    println!("  --arena-opponents <N>    Opponents per arena match (default 4 for 1v4)");
+    println!("  --arena-seeds <N>        Seeds per map/tier for arena oracle (default 1)");
+    println!("  --arena-duration <F>     Seconds per arena match (default 15.0)");
+    println!("  --arena-hz <F>           Arena sim Hz (default 30.0)");
+    println!("  --arena-tiers <t>        hard|expert|both (default both)");
+    println!("  --arena-split <s>        all|train|heldout (default all)");
+    println!("  --arena-weight <F>       Weight on arena_score vs rl_env reward (default 0.75)");
     println!("  --post-url <url>         Optional checkpoint upload URL (e.g. https://krunkbots.int.eli.gift/ckpt)");
     println!("  --worker-id <id>         Upload worker id (default 0)");
-    println!("  --wave-tag <tag>         Upload wave tag (default colab-rl-fixed-reward)");
+    println!("  --wave-tag <tag>         Upload wave tag (default native-pfsp-rl)");
 }
 
 fn parse_config(args: &[String]) -> Result<Config, String> {
@@ -117,20 +563,29 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
         .unwrap_or(4);
     let mode_str = arg_val(args, "--mode").unwrap_or_else(|| "multi".to_string());
     let mode = TrainMode::from_str(&mode_str)?;
+    let role_str = arg_val(args, "--role").unwrap_or_else(|| "general".to_string());
+    let role = TrainRole::from_str(&role_str)?;
     let pop_raw: usize = arg_val(args, "--pop-size")
         .and_then(|s| s.parse().ok())
         .unwrap_or(24);
     let pop_size = (pop_raw.max(2) + 1) & !1;
+    let (init_weights, init_source) = resolve_init_weights(arg_val(args, "--init-weights"));
     Ok(Config {
-        init_weights: arg_val(args, "--init-weights")
-            .unwrap_or_else(|| DEFAULT_CHAMPION_WEIGHTS.to_string()),
+        init_weights,
+        init_source,
         cs2_krdemo: arg_val(args, "--cs2-krdemo")
             .unwrap_or_else(|| DEFAULT_CS2_KRDEMO.to_string()),
         map_dir: arg_val(args, "--map-dir"),
         out_dir: PathBuf::from(
             arg_val(args, "--out-dir").unwrap_or_else(|| "/tmp/rl_ckpt".to_string()),
         ),
+        inbox_dir: arg_val(args, "--inbox-dir").map(PathBuf::from),
+        league_dir: arg_val(args, "--league-dir").map(PathBuf::from),
         mode,
+        role,
+        rounds: arg_val(args, "--rounds")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1),
         epochs: arg_val(args, "--epochs")
             .and_then(|s| s.parse().ok())
             .unwrap_or(12),
@@ -143,7 +598,7 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
             .unwrap_or(0.008),
         anchor_decay: arg_val(args, "--anchor-decay")
             .and_then(|s| s.parse().ok())
-            .unwrap_or(if mode == TrainMode::Cs2 { 0.001 } else { 0.0005 }),
+            .unwrap_or(0.0),
         threads: arg_val(args, "--threads")
             .and_then(|s| s.parse().ok())
             .unwrap_or(default_threads)
@@ -164,10 +619,64 @@ fn parse_config(args: &[String]) -> Result<Config, String> {
         harness_weight: arg_val(args, "--harness-weight")
             .and_then(|s| s.parse().ok())
             .unwrap_or(0.75),
+        arena_lib: arg_val(args, "--arena-lib").or_else(|| {
+            if args.iter().any(|a| a == "--arena-oracle") && Path::new(DEFAULT_ARENA_LIB).is_file() {
+                Some(DEFAULT_ARENA_LIB.to_string())
+            } else {
+                None
+            }
+        }),
+        arena_bin: arg_val(args, "--arena-bin").or_else(|| {
+            if args.iter().any(|a| a == "--arena-oracle") && !Path::new(DEFAULT_ARENA_LIB).is_file() {
+                Some(DEFAULT_ARENA_BIN.to_string())
+            } else {
+                None
+            }
+        }),
+        arena_cfg: {
+            let tier_s = arg_val(args, "--arena-tiers").unwrap_or_else(|| "both".to_string());
+            let (run_hard, run_expert) = match tier_s.as_str() {
+                "hard" => (1, 0),
+                "expert" => (0, 1),
+                "both" => (1, 1),
+                other => return Err(format!("invalid --arena-tiers '{other}'")),
+            };
+            let split_s = arg_val(args, "--arena-split").unwrap_or_else(|| "all".to_string());
+            let (run_train, run_heldout) = match split_s.as_str() {
+                "train" => (1, 0),
+                "heldout" => (0, 1),
+                "all" => (1, 1),
+                other => return Err(format!("invalid --arena-split '{other}'")),
+            };
+            ArenaConfig {
+                seeds: arg_val(args, "--arena-seeds")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(1)
+                    .max(1),
+                duration_s: arg_val(args, "--arena-duration")
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(15.0)
+                    .max(5.0),
+                hz: arg_val(args, "--arena-hz")
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(30.0)
+                    .max(15.0),
+                opponents: arg_val(args, "--arena-opponents")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(4)
+                    .clamp(1, 8),
+                run_hard,
+                run_expert,
+                run_train,
+                run_heldout,
+            }
+        },
+        arena_weight: arg_val(args, "--arena-weight")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0.75),
         post_url: arg_val(args, "--post-url"),
         worker_id: arg_val(args, "--worker-id").unwrap_or_else(|| "0".to_string()),
-        wave_tag: arg_val(args, "--wave-tag")
-            .unwrap_or_else(|| "colab-rl-fixed-reward".to_string()),
+        wave_tag: arg_val(args, "--wave-tag").unwrap_or_else(|| "native-pfsp-rl".to_string()),
     })
 }
 
@@ -443,6 +952,247 @@ fn precompute_nextbot_10seeds(map_dir: Option<&str>) -> Result<Vec<NextbotSeedRe
     Ok(out)
 }
 
+struct LeagueOpponent {
+    name: String,
+    sha12: String,
+    refs: Vec<NextbotSeedRef>,
+    pfsp_weight: f64,
+    last_wr: f64,
+}
+
+fn precompute_policy_10seeds(
+    map_dir: Option<&str>,
+    params: &[f32],
+) -> Result<Vec<NextbotSeedRef>, String> {
+    let mut env = KrunkerEnv::new(map_dir).map_err(|rc| format!("KrunkerEnv init failed: {rc}"))?;
+    let mut out = Vec::with_capacity(EVAL_SEEDS_10.len());
+    for (idx, &seed) in EVAL_SEEDS_10.iter().enumerate() {
+        env.set_map_index((idx % 5) as i32);
+        env.set_mode_id(2);
+        let mut obs = env.reset(seed);
+        loop {
+            let act = forward_params(params, &obs);
+            let sr = env.step(&act);
+            obs = sr.obs;
+            if sr.done {
+                break;
+            }
+        }
+        out.push(NextbotSeedRef {
+            stats: env.stats(),
+            reward: env.reward_breakdown(),
+        });
+    }
+    Ok(out)
+}
+
+fn load_league_pool(
+    map_dir: Option<&str>,
+    nb_refs: &[NextbotSeedRef],
+    league_dir: Option<&Path>,
+    max_opponents: usize,
+) -> Vec<LeagueOpponent> {
+    let mut pool = Vec::new();
+    pool.push(LeagueOpponent {
+        name: "nextbot_builtin".to_string(),
+        sha12: "builtin".to_string(),
+        refs: nb_refs.to_vec(),
+        pfsp_weight: 1.0,
+        last_wr: 0.5,
+    });
+    let Some(dir) = league_dir else {
+        return pool;
+    };
+    if let Err(e) = fs::create_dir_all(dir) {
+        eprintln!(
+            "[krbot-rl-train] WARN league_dir mkdir {} failed: {e}",
+            dir.display()
+        );
+        return pool;
+    }
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = match fs::read_dir(dir) {
+        Ok(rd) => rd
+            .filter_map(|res| res.ok())
+            .filter_map(|ent| {
+                let p = ent.path();
+                if p.extension().and_then(|s| s.to_str()) != Some("krbot") || !p.is_file() {
+                    return None;
+                }
+                let mtime = ent
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(UNIX_EPOCH);
+                Some((mtime, p))
+            })
+            .collect(),
+        Err(e) => {
+            eprintln!(
+                "[krbot-rl-train] WARN league_dir read {} failed: {e}",
+                dir.display()
+            );
+            return pool;
+        }
+    };
+    // Newest-first so the strongest recent champions enter the pool first.
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut seen_shas: Vec<String> = Vec::new();
+    for (_, path) in entries {
+        if pool.len() >= max_opponents + 1 {
+            break;
+        }
+        let path_str = path.to_string_lossy().to_string();
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(_) => continue,
+        };
+        let sha12 = sha256_hex(&bytes)[..12].to_string();
+        if seen_shas.contains(&sha12) {
+            continue;
+        }
+        let params = match load_krbot_params(&path_str) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("[krbot-rl-train] WARN skipping league ckpt {path_str}: {e}");
+                continue;
+            }
+        };
+        let refs = match precompute_policy_10seeds(map_dir, &params) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("[krbot-rl-train] WARN league eval failed {path_str}: {e}");
+                continue;
+            }
+        };
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("league")
+            .to_string();
+        seen_shas.push(sha12.clone());
+        pool.push(LeagueOpponent {
+            name,
+            sha12,
+            refs,
+            pfsp_weight: 1.0,
+            last_wr: 0.5,
+        });
+    }
+    let norm = 1.0 / (pool.len().max(1) as f64);
+    for opp in &mut pool {
+        opp.pfsp_weight = norm;
+    }
+    pool
+}
+
+fn update_pfsp_weights(
+    pool: &mut [LeagueOpponent],
+    cand_refs: &[NextbotSeedRef],
+) -> (f64, String) {
+    if pool.is_empty() {
+        return (0.0, "none".to_string());
+    }
+    let n = cand_refs.len().min(EVAL_SEEDS_10.len()).max(1) as f64;
+    let mut raw_sum = 0.0f64;
+    let mut wr_sum = 0.0f64;
+    let mut hardest_name = String::new();
+    let mut hardest_wr = 2.0f64;
+    for opp in pool.iter_mut() {
+        let mut wins = 0.0f64;
+        for (idx, cr) in cand_refs.iter().enumerate() {
+            let cmp = compare_h2h(&cr.stats, &cr.reward, &opp.refs[idx]);
+            if cmp > 0 {
+                wins += 1.0;
+            } else if cmp == 0 {
+                wins += 0.35;
+            }
+        }
+        let wr = (wins / n).clamp(0.0, 1.0);
+        opp.last_wr = wr;
+        wr_sum += wr;
+        let w = (1.0 - wr).max(0.0).powf(PFSP_POWER).max(PFSP_MIN_WEIGHT);
+        opp.pfsp_weight = w;
+        raw_sum += w;
+        if wr < hardest_wr {
+            hardest_wr = wr;
+            hardest_name = format!("{}:{}({:.0}%)", opp.name, opp.sha12, wr * 100.0);
+        }
+    }
+    let inv = if raw_sum > 0.0 {
+        1.0 / raw_sum
+    } else {
+        1.0 / (pool.len() as f64)
+    };
+    for opp in pool.iter_mut() {
+        opp.pfsp_weight *= inv;
+    }
+    (wr_sum / (pool.len() as f64), hardest_name)
+}
+
+fn emit_inbox_candidate(
+    inbox_dir: &Path,
+    mode: TrainMode,
+    role: TrainRole,
+    round: usize,
+    epoch: usize,
+    sha256: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    let ts = unix_now_s();
+    let sha12 = &sha256[..12.min(sha256.len())];
+    let fname = if role == TrainRole::General {
+        format!(
+            "cand_{ts}_{}_r{round:03}_e{epoch:02}_{sha12}.krbot",
+            mode.as_str()
+        )
+    } else {
+        format!(
+            "cand_{ts}_{}_{}_r{round:03}_e{epoch:02}_{sha12}.krbot",
+            mode.as_str(),
+            role.artifact_stem()
+        )
+    };
+    let path = inbox_dir.join(fname);
+    save_krbot_atomic(&path, bytes)?;
+    Ok(path)
+}
+
+fn snapshot_league_champion(
+    league_dir: &Path,
+    mode: TrainMode,
+    role: TrainRole,
+    round: usize,
+    epoch: usize,
+    sha256: &str,
+    bytes: &[u8],
+) -> Result<Option<PathBuf>, String> {
+    let sha12 = &sha256[..12.min(sha256.len())];
+    fs::create_dir_all(league_dir)
+        .map_err(|e| format!("mkdir {}: {e}", league_dir.display()))?;
+    if let Ok(rd) = fs::read_dir(league_dir) {
+        for ent in rd.filter_map(|r| r.ok()) {
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.contains(sha12) {
+                return Ok(None);
+            }
+        }
+    }
+    let fname = if role == TrainRole::General {
+        format!(
+            "league_{}_r{round:03}_e{epoch:02}_{sha12}.krbot",
+            mode.as_str()
+        )
+    } else {
+        format!(
+            "league_{}_{}_r{round:03}_e{epoch:02}_{sha12}.krbot",
+            mode.as_str(),
+            role.artifact_stem()
+        )
+    };
+    let path = league_dir.join(fname);
+    save_krbot_atomic(&path, bytes)?;
+    Ok(Some(path))
+}
+
 #[inline]
 fn compare_h2h(ch_st: &EpisodeStats, ch_rb: &RewardBreakdown, nb: &NextbotSeedRef) -> i32 {
     let ch_net = (ch_st.kills as i64) - (ch_st.deaths as i64);
@@ -663,12 +1413,17 @@ impl WorkerEnvs {
         params: &[f32],
         init_theta: &[f32],
         mode: TrainMode,
+        role: TrainRole,
         seed_indices: &[usize],
-        nb_refs: &[NextbotSeedRef],
+        league_pool: &[LeagueOpponent],
         harness_bin: Option<&str>,
         harness_seeds: &str,
         harness_ticks: usize,
         harness_weight: f32,
+        arena_oracle: Option<&ArenaOracle>,
+        arena_cfg: &ArenaConfig,
+        arena_weight: f32,
+        map_dir: Option<&str>,
         anchor_l2: f32,
         cand_tag: &str,
     ) -> f64 {
@@ -676,7 +1431,7 @@ impl WorkerEnvs {
 
         if matches!(mode, TrainMode::Krunker | TrainMode::Multi) {
             let mut rew_sum = 0.0f64;
-            let mut wins = 0.0f64;
+            let mut pfsp_wins = 0.0f64;
             let mut kills = 0u32;
             let mut deaths = 0u32;
             let mut fired = 0u32;
@@ -696,22 +1451,64 @@ impl WorkerEnvs {
                 }
                 let rb = self.krunker.reward_breakdown();
                 let st = self.krunker.stats();
-                rew_sum += rb.total;
+                rew_sum += role.shape_krunker_reward(&rb, &st);
                 kills += st.kills;
                 deaths += st.deaths;
                 fired += st.shots_fired;
                 hit += st.shots_hit;
-                let cmp = compare_h2h(&st, &rb, &nb_refs[idx]);
-                if cmp > 0 {
-                    wins += 1.0;
-                } else if cmp == 0 {
-                    wins += 0.35;
+                for opp in league_pool {
+                    let cmp = compare_h2h(&st, &rb, &opp.refs[idx]);
+                    if cmp > 0 {
+                        pfsp_wins += opp.pfsp_weight;
+                    } else if cmp == 0 {
+                        pfsp_wins += 0.35 * opp.pfsp_weight;
+                    }
                 }
             }
             let n = seed_indices.len().max(1) as f64;
             let mean_rew = rew_sum / n;
 
             if mode == TrainMode::Krunker {
+                if let Some(oracle) = arena_oracle {
+                    let tmp_w = PathBuf::from(format!(
+                        "/tmp/krbot_cand_{}_{}.krbot",
+                        std::process::id(),
+                        cand_tag
+                    ));
+                    let bytes = serialize_krbot_params(params);
+                    let a_res = fs::write(&tmp_w, &bytes)
+                        .map_err(|e| format!("write tmp weights: {e}"))
+                        .and_then(|_| oracle.eval_file(&tmp_w, arena_cfg, map_dir));
+                    let _ = fs::remove_file(&tmp_w);
+                    let arena_score = match a_res {
+                        Ok((rc, res)) => ArenaOracle::score_result_for_role(
+                            rc,
+                            &res,
+                            arena_cfg.opponents,
+                            role,
+                        ),
+                        Err(e) => {
+                            eprintln!("[krbot-rl-train] WARN inner arena oracle failed ({cand_tag}): {e}");
+                            return f64::NEG_INFINITY;
+                        }
+                    };
+                    if arena_score.is_infinite() && arena_score.is_sign_negative() {
+                        return f64::NEG_INFINITY;
+                    }
+                    let l2_dist = params
+                        .iter()
+                        .zip(init_theta.iter())
+                        .map(|(&a, &b)| {
+                            let d = (a - b) as f64;
+                            d * d
+                        })
+                        .sum::<f64>()
+                        .sqrt();
+                    let aw = arena_weight as f64;
+                    return aw * arena_score
+                        + (1.0 - aw) * (mean_rew * 0.5)
+                        - (anchor_l2 as f64) * l2_dist;
+                }
                 if let Some(hbin) = harness_bin {
                     let tmp_w = PathBuf::from(format!(
                         "/tmp/krbot_cand_{}_{}.krbot",
@@ -748,7 +1545,7 @@ impl WorkerEnvs {
                 }
             }
 
-            let wr = wins / n;
+            let wr = pfsp_wins / n;
             let hit_rate = if fired > 0 {
                 (hit as f64) / (fired as f64)
             } else {
@@ -873,6 +1670,7 @@ struct EpochEval {
     kewl_rew: f64,
     roblox_rew: f64,
     harness: Option<HarnessMetrics>,
+    arena: Option<ArenaBatchResult>,
     selection_score: f64,
 }
 
@@ -880,10 +1678,13 @@ fn evaluate_full_epoch(
     ckpt_path: &Path,
     params: &[f32],
     mode: TrainMode,
+    role: TrainRole,
     map_dir: Option<&str>,
     cs2_krdemo: &str,
     nb_refs: &[NextbotSeedRef],
     harness_bin: Option<&str>,
+    arena_oracle: Option<&ArenaOracle>,
+    arena_cfg: &ArenaConfig,
     epoch: usize,
 ) -> Result<EpochEval, String> {
     let ckpt_str = ckpt_path.to_string_lossy().to_string();
@@ -927,6 +1728,7 @@ fn evaluate_full_epoch(
             kewl_rew: 0.0,
             roblox_rew: 0.0,
             harness: None,
+            arena: None,
             selection_score: cs2_agree,
         });
     }
@@ -960,6 +1762,7 @@ fn evaluate_full_epoch(
             kewl_rew,
             roblox_rew: 0.0,
             harness: None,
+            arena: None,
             selection_score: kewl_rew,
         });
     }
@@ -987,7 +1790,7 @@ fn evaluate_full_epoch(
         }
         let rb = envs.krunker.reward_breakdown();
         let st = envs.krunker.stats();
-        krunker_rew_sum += rb.total;
+        krunker_rew_sum += role.shape_krunker_reward(&rb, &st);
         kills += st.kills;
         deaths += st.deaths;
         fired += st.shots_fired;
@@ -1014,6 +1817,28 @@ fn evaluate_full_epoch(
     let dec_wr_pct = 100.0 * (champ_wins as f64) / ((champ_wins + nb_wins).max(1) as f64);
 
     if mode == TrainMode::Krunker {
+        if let Some(oracle) = arena_oracle {
+            let (rc, res) = oracle.eval_file(ckpt_path, arena_cfg, map_dir)?;
+            let score =
+                ArenaOracle::score_result_for_role(rc, &res, arena_cfg.opponents, role);
+            return Ok(EpochEval {
+                mean_reward,
+                aim_comp_pct: 0.0,
+                hit_rate_pct,
+                ttfs_s,
+                kd,
+                champ_wr_pct,
+                dec_wr_pct,
+                nextbot_wr_pct,
+                cs2_agree: 0.0,
+                cs2_rew: 0.0,
+                kewl_rew: 0.0,
+                roblox_rew: 0.0,
+                harness: None,
+                arena: Some(res),
+                selection_score: score,
+            });
+        }
         if let Some(hbin) = harness_bin {
             let tag = format!("ep{epoch}_full");
             let hm = run_harness_eval(
@@ -1037,6 +1862,7 @@ fn evaluate_full_epoch(
                 kewl_rew: 0.0,
                 roblox_rew: 0.0,
                 harness: Some(hm),
+                arena: None,
                 selection_score: hm.harness_score,
             });
         }
@@ -1124,6 +1950,7 @@ fn evaluate_full_epoch(
         kewl_rew,
         roblox_rew,
         harness: None,
+        arena: None,
         selection_score,
     })
 }
@@ -1185,13 +2012,33 @@ fn upload_checkpoint(
     }
 }
 
-fn print_epoch_line(epoch: usize, mode: TrainMode, sha256: &str, ev: &EpochEval) {
+fn print_epoch_line(epoch: usize, mode: TrainMode, role: TrainRole, sha256: &str, ev: &EpochEval) {
     let prefix = &sha256[..12.min(sha256.len())];
     if mode == TrainMode::Krunker {
+        if let Some(ar) = ev.arena {
+            println!(
+                "EPOCH {} mode=krunker role={} sha256={} arena_wr={:.2}% arena_dec_wr={:.2}% arena_kd={:.3} arena_spm={:.2} arena_vis={} arena_mute={} arena_score={:.3} rl_rew={:.4} nextbot_wr={:.1}%",
+                epoch,
+                role.as_str(),
+                prefix,
+                ar.wr * 100.0,
+                ar.dec_wr * 100.0,
+                ar.kd,
+                ar.shots_per_match,
+                ar.vis_seen,
+                ar.mute_fail,
+                ev.selection_score,
+                ev.mean_reward,
+                ev.nextbot_wr_pct
+            );
+            let _ = std::io::stdout().flush();
+            return;
+        }
         if let Some(hm) = ev.harness {
             println!(
-                "EPOCH {} mode=krunker sha256={} harness_wr={:.2}% harness_dec_wr={:.2}% harness_kd={:.3} harness_land={:.2}% harness_score={:.3} rl_rew={:.4} nextbot_wr={:.1}%",
+                "EPOCH {} mode=krunker role={} sha256={} harness_wr={:.2}% harness_dec_wr={:.2}% harness_kd={:.3} harness_land={:.2}% harness_score={:.3} rl_rew={:.4} nextbot_wr={:.1}%",
                 epoch,
+                role.as_str(),
                 prefix,
                 hm.win_rate,
                 hm.decisive_wr,
@@ -1206,23 +2053,31 @@ fn print_epoch_line(epoch: usize, mode: TrainMode, sha256: &str, ev: &EpochEval)
         }
     } else if mode == TrainMode::Cs2 {
         println!(
-            "EPOCH {} mode=cs2 sha256={} cs2_agree={:.6} cs2_rew={:.4}",
-            epoch, prefix, ev.cs2_agree, ev.cs2_rew
+            "EPOCH {} mode=cs2 role={} sha256={} cs2_agree={:.6} cs2_rew={:.4}",
+            epoch,
+            role.as_str(),
+            prefix,
+            ev.cs2_agree,
+            ev.cs2_rew
         );
         let _ = std::io::stdout().flush();
         return;
     } else if mode == TrainMode::Kewl {
         println!(
-            "EPOCH {} mode=kewl sha256={} kewl_rew={:.4}",
-            epoch, prefix, ev.kewl_rew
+            "EPOCH {} mode=kewl role={} sha256={} kewl_rew={:.4}",
+            epoch,
+            role.as_str(),
+            prefix,
+            ev.kewl_rew
         );
         let _ = std::io::stdout().flush();
         return;
     }
     println!(
-        "EPOCH {} mode={} sha256={} mean_reward={:.4} aim_comp={:.2}% hit_rate={:.2}% ttfs_s={:.3} kd={:.3} champ_wr={:.1}% dec_wr={:.1}% nextbot_wr={:.1}% cs2_agree={:.4} kewl_rew={:.4} roblox_rew={:.4}",
+        "EPOCH {} mode={} role={} sha256={} mean_reward={:.4} aim_comp={:.2}% hit_rate={:.2}% ttfs_s={:.3} kd={:.3} champ_wr={:.1}% dec_wr={:.1}% nextbot_wr={:.1}% cs2_agree={:.4} kewl_rew={:.4} roblox_rew={:.4}",
         epoch,
         mode.as_str(),
+        role.as_str(),
         prefix,
         ev.mean_reward,
         ev.aim_comp_pct,
@@ -1254,11 +2109,25 @@ fn main() {
         eprintln!("error: create out_dir {}: {e}", cfg.out_dir.display());
         std::process::exit(1);
     });
+    if let Some(ref inbox) = cfg.inbox_dir {
+        fs::create_dir_all(inbox).unwrap_or_else(|e| {
+            eprintln!("error: create inbox_dir {}: {e}", inbox.display());
+            std::process::exit(1);
+        });
+    }
+    if let Some(ref league) = cfg.league_dir {
+        fs::create_dir_all(league).unwrap_or_else(|e| {
+            eprintln!("error: create league_dir {}: {e}", league.display());
+            std::process::exit(1);
+        });
+    }
 
     let init_theta = load_krbot_params(&cfg.init_weights).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+    let init_bytes = serialize_krbot_params(&init_theta);
+    let init_sha = sha256_hex(&init_bytes);
     let mut theta = init_theta.clone();
 
     // Verify exact bit parity of forward_params against kr_bot_core on startup.
@@ -1275,16 +2144,54 @@ fn main() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
     eprintln!(
-        "[krbot-rl-train] init={} mode={} epochs={} pop={} sigma={} lr={} threads={} forward_parity_err={:.3e}",
+        "[krbot-rl-train] init={} source={} sha12={} mode={} role={} role_stem={} rounds={} epochs={} pop={} sigma={} lr={} anchor_decay={} threads={} inbox={} league={} forward_parity_err={:.3e}",
         cfg.init_weights,
+        cfg.init_source,
+        &init_sha[..12],
         cfg.mode.as_str(),
+        cfg.role.as_str(),
+        cfg.role.artifact_stem(),
+        cfg.rounds,
         cfg.epochs,
         cfg.pop_size,
         cfg.sigma,
         cfg.lr,
+        cfg.anchor_decay,
         cfg.threads,
+        cfg.inbox_dir
+            .as_deref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        cfg.league_dir
+            .as_deref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "none".to_string()),
         max_diff
     );
+
+    let arena_oracle: Option<ArenaOracle> = if let Some(path) = cfg.arena_lib.as_deref() {
+        let o = ArenaOracle::open(path).unwrap_or_else(|e| {
+            eprintln!("error: failed to load --arena-lib {path}: {e}");
+            std::process::exit(1);
+        });
+        eprintln!(
+            "[krbot-rl-train] arena_oracle={} (in-process C11 lib) opp={} seeds={} dur={:.1}s hz={:.1} weight={:.2}",
+            o.path, cfg.arena_cfg.opponents, cfg.arena_cfg.seeds, cfg.arena_cfg.duration_s, cfg.arena_cfg.hz, cfg.arena_weight
+        );
+        Some(o)
+    } else if let Some(path) = cfg.arena_bin.as_deref() {
+        let o = ArenaOracle::open_server(path).unwrap_or_else(|e| {
+            eprintln!("error: failed to start --arena-bin {path}: {e}");
+            std::process::exit(1);
+        });
+        eprintln!(
+            "[krbot-rl-train] arena_oracle={} (persistent worker, zero fork per cand) opp={} seeds={} dur={:.1}s hz={:.1} weight={:.2}",
+            o.path, cfg.arena_cfg.opponents, cfg.arena_cfg.seeds, cfg.arena_cfg.duration_s, cfg.arena_cfg.hz, cfg.arena_weight
+        );
+        Some(o)
+    } else {
+        None
+    };
 
     let nb_refs = precompute_nextbot_10seeds(cfg.map_dir.as_deref()).unwrap_or_else(|e| {
         eprintln!("error: {e}");
@@ -1300,14 +2207,17 @@ fn main() {
         &ep0_path,
         &theta,
         cfg.mode,
+        cfg.role,
         cfg.map_dir.as_deref(),
         &cfg.cs2_krdemo,
         &nb_refs,
         cfg.harness_bin.as_deref(),
+        arena_oracle.as_ref(),
+        &cfg.arena_cfg,
         0,
     )
     .expect("epoch 0 eval failed");
-    print_epoch_line(0, cfg.mode, &ep0_sha, &ep0_eval);
+    print_epoch_line(0, cfg.mode, cfg.role, &ep0_sha, &ep0_eval);
 
     let mut best_score = ep0_eval.selection_score;
     let mut best_epoch = 0usize;
@@ -1333,178 +2243,303 @@ fn main() {
     let adam_eps: f32 = 1e-8;
 
     let train_t0 = Instant::now();
-    for epoch in 1..=cfg.epochs {
-        let ep_t0 = Instant::now();
-        let sigma_t = cfg.sigma * (1.0 - 0.35 * ((epoch - 1) as f32 / cfg.epochs.max(1) as f32));
-
-        // Rotate training seed subset each epoch so all 10 seeds get coverage.
-        let mut seed_indices = Vec::with_capacity(cfg.eval_seeds_train);
-        for k in 0..cfg.eval_seeds_train {
-            seed_indices.push(((epoch - 1) * 3 + k) % EVAL_SEEDS_10.len());
+    let mut round = 1usize;
+    loop {
+        if cfg.rounds > 0 && round > cfg.rounds {
+            break;
         }
+        let round_t0 = Instant::now();
+        adam_m.fill(0.0);
+        adam_v.fill(0.0);
+        let round_start_score = best_score;
 
-        // Pre-sample antithetic noise vectors for this epoch.
-        let noises: Vec<Vec<f32>> = (0..half)
-            .map(|p| {
-                let s = cfg
-                    .seed
-                    .wrapping_add((epoch as u64).wrapping_mul(0x9E3779B97F4A7C15))
-                    .wrapping_add((p as u64).wrapping_mul(0xBF58476D1CE4E5B9));
-                sample_noise(s)
-            })
-            .collect();
-
-        // Evaluate all `2 * half` candidates in parallel across persistent worker envs.
-        let mut fit_scores = vec![0.0f64; total_cands];
-        let chunk_size = (total_cands + n_threads - 1) / n_threads;
-
-        let theta_ref = &theta;
-        let init_theta_ref = &init_theta;
-        let noises_ref = &noises;
-        let seed_idx_ref = &seed_indices;
-        let nb_ref = &nb_refs;
-        let harness_bin_ref = cfg.harness_bin.as_deref();
-        let harness_seeds_ref = cfg.harness_seeds.as_str();
-        let harness_ticks = cfg.harness_ticks;
-        let harness_weight = cfg.harness_weight;
-        let anchor_decay = cfg.anchor_decay;
-        let mode = cfg.mode;
-
-        std::thread::scope(|s| {
-            let mut handles = Vec::with_capacity(n_threads);
-            for (t_idx, (envs_slot, out_slice)) in worker_envs
-                .iter_mut()
-                .zip(fit_scores.chunks_mut(chunk_size))
-                .enumerate()
-            {
-                let start_idx = t_idx * chunk_size;
-                handles.push(s.spawn(move || {
-                    let mut cand_params = vec![0.0f32; TOTAL_PARAMS];
-                    for (local_i, slot) in out_slice.iter_mut().enumerate() {
-                        let cand_idx = start_idx + local_i;
-                        let pair_idx = cand_idx / 2;
-                        let sign: f32 = if cand_idx % 2 == 0 { 1.0 } else { -1.0 };
-                        let eps = &noises_ref[pair_idx];
-                        let scale = sign * sigma_t;
-                        for j in 0..TOTAL_PARAMS {
-                            cand_params[j] =
-                                (theta_ref[j] + scale * eps[j]).clamp(-MAX_ABS_WEIGHT, MAX_ABS_WEIGHT);
-                        }
-                        let cand_tag = format!("e{epoch}_c{cand_idx}");
-                        *slot = envs_slot.0.eval_fitness(
-                            &cand_params,
-                            init_theta_ref,
-                            mode,
-                            seed_idx_ref,
-                            nb_ref,
-                            harness_bin_ref,
-                            harness_seeds_ref,
-                            harness_ticks,
-                            harness_weight,
-                            anchor_decay,
-                            &cand_tag,
-                        );
-                    }
-                }));
-            }
-            for h in handles {
-                h.join().expect("worker thread panicked");
-            }
-        });
-
-        // Centered rank-normalized fitness shaping (robust to reward scale outliers).
-        let mut order: Vec<usize> = (0..total_cands).collect();
-        order.sort_by(|&a, &b| fit_scores[a].total_cmp(&fit_scores[b]));
-        let mut shaped = vec![0.0f64; total_cands];
-        let denom = (total_cands.saturating_sub(1)).max(1) as f64;
-        for (rank, &idx) in order.iter().enumerate() {
-            shaped[idx] = (rank as f64) / denom - 0.5;
-        }
-
-        // Antithetic NES gradient estimate + Adam ascent + gentle anchor toward init_theta.
-        let grad_scale = 1.0 / ((2.0 * half as f32) * sigma_t);
-        let t_f = epoch as f32;
-        let bc1 = 1.0 - beta1.powf(t_f);
-        let bc2 = 1.0 - beta2.powf(t_f);
-
-        grad.fill(0.0);
-        for p in 0..half {
-            let diff = (shaped[2 * p] - shaped[2 * p + 1]) as f32;
-            let eps = &noises[p];
-            for j in 0..TOTAL_PARAMS {
-                grad[j] += diff * eps[j];
-            }
-        }
-        for j in 0..TOTAL_PARAMS {
-            let mut g = grad[j] * grad_scale;
-            g -= cfg.anchor_decay * (theta[j] - init_theta[j]);
-
-            adam_m[j] = beta1 * adam_m[j] + (1.0 - beta1) * g;
-            adam_v[j] = beta2 * adam_v[j] + (1.0 - beta2) * g * g;
-            let m_hat = adam_m[j] / bc1;
-            let v_hat = adam_v[j] / bc2;
-            theta[j] = (theta[j] + cfg.lr * m_hat / (v_hat.sqrt() + adam_eps))
-                .clamp(-MAX_ABS_WEIGHT, MAX_ABS_WEIGHT);
-        }
-
-        let ckpt_bytes = serialize_krbot_params(&theta);
-        let sha = sha256_hex(&ckpt_bytes);
-        let fname = format!("krbot_rl_{}_epoch{:02}.krbot", cfg.mode.as_str(), epoch);
-        let ckpt_path = cfg.out_dir.join(&fname);
-        save_krbot_atomic(&ckpt_path, &ckpt_bytes).expect("save epoch ckpt failed");
-
-        let ev = evaluate_full_epoch(
-            &ckpt_path,
-            &theta,
-            cfg.mode,
+        let mut league_pool = load_league_pool(
             cfg.map_dir.as_deref(),
-            &cfg.cs2_krdemo,
             &nb_refs,
-            cfg.harness_bin.as_deref(),
-            epoch,
-        )
-        .expect("epoch eval failed");
-        print_epoch_line(epoch, cfg.mode, &sha, &ev);
-
-        if ev.selection_score > best_score {
-            best_score = ev.selection_score;
-            best_epoch = epoch;
-            best_theta.copy_from_slice(&theta);
-            best_sha = sha.clone();
-            let best_path = cfg
-                .out_dir
-                .join(format!("krbot_rl_{}_best.krbot", cfg.mode.as_str()));
-            save_krbot_atomic(&best_path, &ckpt_bytes).expect("save best ckpt failed");
-        }
-
-        if let Some(ref url) = cfg.post_url {
-            match upload_checkpoint(url, &cfg.worker_id, &cfg.wave_tag, &ckpt_path, &sha) {
-                Ok(resp) => eprintln!(
-                    "[krbot-rl-train] epoch={} uploaded {} ({:.1}s) -> {}",
-                    epoch,
-                    fname,
-                    ep_t0.elapsed().as_secs_f64(),
-                    resp
-                ),
-                Err(e) => eprintln!(
-                    "[krbot-rl-train] epoch={} WARN upload {} failed: {}",
-                    epoch, fname, e
-                ),
-            }
+            cfg.league_dir.as_deref(),
+            MAX_LEAGUE_OPPONENTS,
+        );
+        if let Ok(cur_refs) = precompute_policy_10seeds(cfg.map_dir.as_deref(), &theta) {
+            let (mean_lwr, hardest) = update_pfsp_weights(&mut league_pool, &cur_refs);
+            eprintln!(
+                "[krbot-rl-train] ROUND {} start league_size={} pfsp_mean_wr={:.1}% hardest={}",
+                round,
+                league_pool.len(),
+                mean_lwr * 100.0,
+                hardest
+            );
         } else {
             eprintln!(
-                "[krbot-rl-train] epoch={} elapsed={:.1}s best_epoch={} best_score={:.3}",
-                epoch,
-                ep_t0.elapsed().as_secs_f64(),
-                best_epoch,
-                best_score
+                "[krbot-rl-train] ROUND {} start league_size={}",
+                round,
+                league_pool.len()
             );
         }
+
+        let mut last_inbox_path = String::from("none");
+        for epoch in 1..=cfg.epochs {
+            let ep_t0 = Instant::now();
+            let sigma_t =
+                cfg.sigma * (1.0 - 0.35 * ((epoch - 1) as f32 / cfg.epochs.max(1) as f32));
+
+            // Rotate training seed subset each epoch so all 10 seeds get coverage.
+            let mut seed_indices = Vec::with_capacity(cfg.eval_seeds_train);
+            for k in 0..cfg.eval_seeds_train {
+                seed_indices.push(((round - 1) * 2 + (epoch - 1) * 3 + k) % EVAL_SEEDS_10.len());
+            }
+
+            // Pre-sample antithetic noise vectors for this epoch.
+            let noises: Vec<Vec<f32>> = (0..half)
+                .map(|p| {
+                    let s = cfg
+                        .seed
+                        .wrapping_add((round as u64).wrapping_mul(0xD1B54A32D192ED03))
+                        .wrapping_add((epoch as u64).wrapping_mul(0x9E3779B97F4A7C15))
+                        .wrapping_add((p as u64).wrapping_mul(0xBF58476D1CE4E5B9));
+                    sample_noise(s)
+                })
+                .collect();
+
+            // Evaluate all `2 * half` candidates in parallel across persistent worker envs.
+            let mut fit_scores = vec![0.0f64; total_cands];
+            let chunk_size = (total_cands + n_threads - 1) / n_threads;
+
+            let theta_ref = &theta;
+            let init_theta_ref = &init_theta;
+            let noises_ref = &noises;
+            let seed_idx_ref = &seed_indices;
+            let league_ref = &league_pool;
+            let harness_bin_ref = cfg.harness_bin.as_deref();
+            let harness_seeds_ref = cfg.harness_seeds.as_str();
+            let harness_ticks = cfg.harness_ticks;
+            let harness_weight = cfg.harness_weight;
+            let arena_oracle_ref = arena_oracle.as_ref();
+            let arena_cfg_ref = &cfg.arena_cfg;
+            let arena_weight = cfg.arena_weight;
+            let map_dir_ref = cfg.map_dir.as_deref();
+            let anchor_decay = cfg.anchor_decay;
+            let mode = cfg.mode;
+            let role = cfg.role;
+
+            std::thread::scope(|s| {
+                let mut handles = Vec::with_capacity(n_threads);
+                for (t_idx, (envs_slot, out_slice)) in worker_envs
+                    .iter_mut()
+                    .zip(fit_scores.chunks_mut(chunk_size))
+                    .enumerate()
+                {
+                    let start_idx = t_idx * chunk_size;
+                    handles.push(s.spawn(move || {
+                        let mut cand_params = vec![0.0f32; TOTAL_PARAMS];
+                        for (local_i, slot) in out_slice.iter_mut().enumerate() {
+                            let cand_idx = start_idx + local_i;
+                            let pair_idx = cand_idx / 2;
+                            let sign: f32 = if cand_idx % 2 == 0 { 1.0 } else { -1.0 };
+                            let eps = &noises_ref[pair_idx];
+                            let scale = sign * sigma_t;
+                            for j in 0..TOTAL_PARAMS {
+                                cand_params[j] = (theta_ref[j] + scale * eps[j])
+                                    .clamp(-MAX_ABS_WEIGHT, MAX_ABS_WEIGHT);
+                            }
+                            let cand_tag = format!("r{round}_e{epoch}_c{cand_idx}");
+                            *slot = envs_slot.0.eval_fitness(
+                                &cand_params,
+                                init_theta_ref,
+                                mode,
+                                role,
+                                seed_idx_ref,
+                                league_ref,
+                                harness_bin_ref,
+                                harness_seeds_ref,
+                                harness_ticks,
+                                harness_weight,
+                                arena_oracle_ref,
+                                arena_cfg_ref,
+                                arena_weight,
+                                map_dir_ref,
+                                anchor_decay,
+                                &cand_tag,
+                            );
+                        }
+                    }));
+                }
+                for h in handles {
+                    h.join().expect("worker thread panicked");
+                }
+            });
+
+            // Centered rank-normalized fitness shaping (insensitive to reward scale outliers).
+            let mut order: Vec<usize> = (0..total_cands).collect();
+            order.sort_by(|&a, &b| fit_scores[a].total_cmp(&fit_scores[b]));
+            let mut shaped = vec![0.0f64; total_cands];
+            let denom = (total_cands.saturating_sub(1)).max(1) as f64;
+            for (rank, &idx) in order.iter().enumerate() {
+                shaped[idx] = (rank as f64) / denom - 0.5;
+            }
+
+            // Antithetic NES gradient estimate + Adam ascent + optional anchor toward init_theta.
+            let grad_scale = 1.0 / ((2.0 * half as f32) * sigma_t);
+            let t_f = epoch as f32;
+            let bc1 = 1.0 - beta1.powf(t_f);
+            let bc2 = 1.0 - beta2.powf(t_f);
+
+            grad.fill(0.0);
+            for p in 0..half {
+                let diff = (shaped[2 * p] - shaped[2 * p + 1]) as f32;
+                let eps = &noises[p];
+                for j in 0..TOTAL_PARAMS {
+                    grad[j] += diff * eps[j];
+                }
+            }
+            for j in 0..TOTAL_PARAMS {
+                let mut g = grad[j] * grad_scale;
+                if cfg.anchor_decay > 0.0 {
+                    g -= cfg.anchor_decay * (theta[j] - init_theta[j]);
+                }
+
+                adam_m[j] = beta1 * adam_m[j] + (1.0 - beta1) * g;
+                adam_v[j] = beta2 * adam_v[j] + (1.0 - beta2) * g * g;
+                let m_hat = adam_m[j] / bc1;
+                let v_hat = adam_v[j] / bc2;
+                theta[j] = (theta[j] + cfg.lr * m_hat / (v_hat.sqrt() + adam_eps))
+                    .clamp(-MAX_ABS_WEIGHT, MAX_ABS_WEIGHT);
+            }
+
+            let ckpt_bytes = serialize_krbot_params(&theta);
+            let sha = sha256_hex(&ckpt_bytes);
+            let fname = cfg.role.epoch_filename(cfg.mode, round, epoch);
+            let ckpt_path = cfg.out_dir.join(&fname);
+            save_krbot_atomic(&ckpt_path, &ckpt_bytes).expect("save epoch ckpt failed");
+
+            let ev = evaluate_full_epoch(
+                &ckpt_path,
+                &theta,
+                cfg.mode,
+                cfg.role,
+                cfg.map_dir.as_deref(),
+                &cfg.cs2_krdemo,
+                &nb_refs,
+                cfg.harness_bin.as_deref(),
+                arena_oracle.as_ref(),
+                &cfg.arena_cfg,
+                epoch,
+            )
+            .expect("epoch eval failed");
+            print_epoch_line(epoch, cfg.mode, cfg.role, &sha, &ev);
+
+            if let Ok(cur_refs) = precompute_policy_10seeds(cfg.map_dir.as_deref(), &theta) {
+                let (mean_lwr, hardest) = update_pfsp_weights(&mut league_pool, &cur_refs);
+                eprintln!(
+                    "[krbot-rl-train] r={} e={} pfsp_mean_wr={:.1}% hardest={}",
+                    round,
+                    epoch,
+                    mean_lwr * 100.0,
+                    hardest
+                );
+            }
+
+            if let Some(ref inbox) = cfg.inbox_dir {
+                match emit_inbox_candidate(
+                    inbox,
+                    cfg.mode,
+                    cfg.role,
+                    round,
+                    epoch,
+                    &sha,
+                    &ckpt_bytes,
+                ) {
+                    Ok(p) => {
+                        last_inbox_path = p.display().to_string();
+                        eprintln!(
+                            "[krbot-rl-train] r={} e={} emitted inbox candidate {}",
+                            round,
+                            epoch,
+                            p.display()
+                        );
+                    }
+                    Err(e) => eprintln!(
+                        "[krbot-rl-train] r={} e={} WARN inbox emit failed: {}",
+                        round, epoch, e
+                    ),
+                }
+            }
+
+            if ev.selection_score > best_score {
+                best_score = ev.selection_score;
+                best_epoch = epoch;
+                best_theta.copy_from_slice(&theta);
+                best_sha = sha.clone();
+                let best_path = cfg.out_dir.join(cfg.role.best_filename(cfg.mode));
+                save_krbot_atomic(&best_path, &ckpt_bytes).expect("save best ckpt failed");
+                if let Some(ref league) = cfg.league_dir {
+                    match snapshot_league_champion(
+                        league,
+                        cfg.mode,
+                        cfg.role,
+                        round,
+                        epoch,
+                        &sha,
+                        &ckpt_bytes,
+                    ) {
+                        Ok(Some(lp)) => eprintln!(
+                            "[krbot-rl-train] r={} e={} snapshotted league champion {}",
+                            round,
+                            epoch,
+                            lp.display()
+                        ),
+                        Ok(None) => {}
+                        Err(e) => eprintln!(
+                            "[krbot-rl-train] r={} e={} WARN league snapshot failed: {}",
+                            round, epoch, e
+                        ),
+                    }
+                }
+            }
+
+            if let Some(ref url) = cfg.post_url {
+                match upload_checkpoint(url, &cfg.worker_id, &cfg.wave_tag, &ckpt_path, &sha) {
+                    Ok(resp) => eprintln!(
+                        "[krbot-rl-train] round={} epoch={} uploaded {} ({:.1}s) -> {}",
+                        round,
+                        epoch,
+                        fname,
+                        ep_t0.elapsed().as_secs_f64(),
+                        resp
+                    ),
+                    Err(e) => eprintln!(
+                        "[krbot-rl-train] round={} epoch={} WARN upload {} failed: {}",
+                        round, epoch, fname, e
+                    ),
+                }
+            } else {
+                eprintln!(
+                    "[krbot-rl-train] round={} epoch={} elapsed={:.1}s best_epoch={} best_score={:.3}",
+                    round,
+                    epoch,
+                    ep_t0.elapsed().as_secs_f64(),
+                    best_epoch,
+                    best_score
+                );
+            }
+        }
+
+        // Carry best weights into the next round so continuous training ratchets upward.
+        theta.copy_from_slice(&best_theta);
+        println!(
+            "ROUND {} done best_epoch={} best_sha256={} best_score={:.4} delta={:+.4} round_s={:.1} last_inbox={}",
+            round,
+            best_epoch,
+            &best_sha[..12.min(best_sha.len())],
+            best_score,
+            best_score - round_start_score,
+            round_t0.elapsed().as_secs_f64(),
+            last_inbox_path
+        );
+        let _ = std::io::stdout().flush();
+        round += 1;
     }
 
-    let best_path = cfg
-        .out_dir
-        .join(format!("krbot_rl_{}_best.krbot", cfg.mode.as_str()));
+    let best_path = cfg.out_dir.join(cfg.role.best_filename(cfg.mode));
     if best_epoch == 0 {
         let best_bytes = serialize_krbot_params(&best_theta);
         save_krbot_atomic(&best_path, &best_bytes).expect("save best ckpt failed");
@@ -1513,7 +2548,10 @@ fn main() {
         let _ = upload_checkpoint(url, &cfg.worker_id, &cfg.wave_tag, &best_path, &best_sha);
     }
     println!(
-        "DONE epochs={} best_epoch={} best_sha256={} best_score={:.4} total_s={:.1} best_path={}",
+        "DONE role={} role_stem={} rounds={} epochs={} best_epoch={} best_sha256={} best_score={:.4} total_s={:.1} best_path={}",
+        cfg.role.as_str(),
+        cfg.role.artifact_stem(),
+        cfg.rounds,
         cfg.epochs,
         best_epoch,
         &best_sha[..12.min(best_sha.len())],

@@ -42,6 +42,28 @@ kn_scrape: kn_scrape.c kn_common.h
 kn_promote: kn_promote.c kn_common.h
 	$(CC) $(CFLAGS) -o $@ kn_promote.c $(LDFLAGS)
 
+# Real C11 headless truth arena linked directly against KrunkNative's libkn_shared.a.
+KN_NATIVE_DIR ?= /home/dev/src/KrunkNative
+KN_NATIVE_BUILD ?= $(KN_NATIVE_DIR)/cmake-build-release
+KN_ARENA_INCS := -I. -I$(KR_BOT_CORE_DIR)/include \
+	-I$(KN_NATIVE_DIR)/shared/include \
+	-I$(KN_NATIVE_DIR)/shared/lib/cJSON \
+	-I$(KN_NATIVE_DIR)/shared/lib/pcg_basic
+KN_ARENA_LIBS := $(KN_NATIVE_BUILD)/libkn_shared.a \
+	$(KN_NATIVE_BUILD)/shared/lib/cJSON/libcJSON.a \
+	$(KN_NATIVE_BUILD)/shared/lib/pcg_basic/libpcg_basic.a \
+	$(KR_BOT_CORE_LIB) -lm -lpthread -ldl
+
+kn_arena_bench: kn_arena_bench.c kn_policy.c kn_policy.h kn_map_los.c kn_map_los.h $(KR_BOT_CORE_LIB)
+	$(CC) $(CFLAGS) $(KN_ARENA_INCS) -o $@ kn_arena_bench.c kn_policy.c kn_map_los.c $(KN_ARENA_LIBS)
+
+# Static C11 library exposing kn_arena_eval_batch (link with $(KN_ARENA_LIBS)).
+kn_arena_bench_lib.o: kn_arena_bench.c kn_policy.h
+	$(CC) $(CFLAGS) -DKN_ARENA_LIB $(KN_ARENA_INCS) -c -o $@ kn_arena_bench.c
+
+libkn_arena_bench.a: kn_arena_bench_lib.o
+	ar rcs $@ $<
+
 kn_eval: kn_eval.c kn_common.h
 	$(CC) $(CFLAGS) -o $@ kn_eval.c $(LDFLAGS)
 
@@ -96,4 +118,4 @@ test: all
 	./kn_eval --self-test /var/tmp/krunk-data/aim_training/champion.krbot
 
 clean:
-	rm -f krbot_train kn_sleeper kn_krunker kn_krunker_policy kn_dataset kn_scrape kn_promote kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5 $(KN_CORE_OBJS) $(KN_TEST_BINS)
+	rm -f krbot_train kn_sleeper kn_krunker kn_krunker_policy kn_dataset kn_scrape kn_promote kn_arena_bench kn_arena_bench_lib.o libkn_arena_bench.a libkn_arena_bench.so kn_eval kn_publish kn_spectate kn_explore kn_feed kn_behavior_audit kn_warp_socks5 $(KN_CORE_OBJS) $(KN_TEST_BINS)

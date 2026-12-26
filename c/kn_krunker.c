@@ -2165,6 +2165,13 @@ __attribute__((weak)) int kn_policy_input(double dt_ms, double *out_pitch_milli,
 __attribute__((weak)) int kn_policy_last_jump(void) { return 0; }
 __attribute__((weak)) int kn_policy_last_crouch(void) { return 0; }
 __attribute__((weak)) int kn_policy_last_ads(void) { return 0; }
+__attribute__((weak)) void kn_policy_squad_on_death(int32_t victim_sid, int32_t killer_sid) {
+    (void)victim_sid;
+    (void)killer_sid;
+}
+__attribute__((weak)) int kn_policy_last_role(void) { return 0; }
+__attribute__((weak)) int kn_policy_last_behaviour(void) { return 0; }
+__attribute__((weak)) int32_t kn_policy_last_focus_sid(void) { return -1; }
 
 /* Optional peer-table feed for the policy. Returns 0 on success.
  * The struct layout comes from c/kn_policy.h when that header is present. */
@@ -4183,6 +4190,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             vp->hp = 0;
             policy_feed_peer(st, vp);
         }
+        kn_policy_squad_on_death(victim_sid, killer_sid);
         if (st->self_sid >= 0 && victim_sid == st->self_sid) {
             st->self_dead = 1;
             st->killer_sid = (killer_sid > 0 && killer_sid != st->self_sid) ? killer_sid : 0;
@@ -7006,6 +7014,21 @@ static int run_session(KrConfig *cfg) {
                 ads = kn_policy_last_ads();
                 jump = kn_policy_last_jump();
                 crouch = kn_policy_last_crouch();
+                /* Macro tactical spine telemetry (zero-wallhack squad state). */
+                {
+                    int sq_role = kn_policy_last_role();
+                    int sq_beh = kn_policy_last_behaviour();
+                    int32_t sq_focus = kn_policy_last_focus_sid();
+                    static int s_last_sq_beh = -1;
+                    static int32_t s_last_sq_focus = -1;
+                    if ((sq_beh != 0 && sq_beh != s_last_sq_beh) ||
+                        (sq_focus >= 0 && sq_focus != s_last_sq_focus)) {
+                        log_msg("tactical spine: role=%d beh=%d focus_sid=%d move_dir=%d shoot=%d",
+                                sq_role, sq_beh, (int)sq_focus, move_dir, shoot);
+                    }
+                    s_last_sq_beh = sq_beh;
+                    s_last_sq_focus = sq_focus;
+                }
                 if (self) {
                     double syaw = yaw_milli / 1000.0;
                     while (syaw > 3.14159265358979323846) syaw -= 6.28318530717958647692;

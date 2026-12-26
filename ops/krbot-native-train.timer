@@ -1,0 +1,10 @@
+[Unit]
+Description=Watchdog timer to keep krbot-native-train.service active 24/7
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+Unit=krbot-native-train.service
+
+[Install]
+WantedBy=timers.target

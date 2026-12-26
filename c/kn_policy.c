@@ -29,6 +29,12 @@
 #include "kn_explore.h"
 #include "kr_bot_core.h"
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("fp-contract=off")
+#else
+#pragma STDC FP_CONTRACT OFF
+#endif
+
 /* The official map JSONs (KrunkNative/assets/maps/official/<NN>_<slug>.json).
  * Override with KN_MAP_DIR. */
 #define KN_MAP_DEFAULT_DIR "/home/dev/src/KrunkNative/assets/maps/official"
@@ -245,6 +251,12 @@ struct kn_policy_ctx {
     int los_cache_valid;
     int los_cache_visible;
     double los_cache_aim_pt[3];
+    double los_cache_self_pos[3];
+    int los_cache_self_crouch;
+    double los_cache_enemy_pos[3];
+    int los_cache_enemy_crouch;
+    double los_cache_enemy_aim_frac;
+    int last_reacted;
 
     /* Per-bot kinematics and tactical state for o[38..47]. */
     double air_time;
@@ -303,6 +315,15 @@ struct kn_policy_ctx {
     double prev_look_yaw;
     double nav_prev_wp[3];
     int nav_prev_wp_valid;
+
+    /* Zero-wallhack squad blackboard (borrowed via shared_squad when non-NULL,
+     * otherwise owned_squad is used) and last macro tactical spine decision. */
+    kn_squad_blackboard_t owned_squad;
+    kn_squad_blackboard_t *shared_squad;
+    kn_squad_decision_t last_squad_dec;
+    double flank_side;
+    double flank_timer_s;
+    int32_t last_damage_enemy_sid;
 };
 
 /* Reference count for the process-wide immutable kr_bot_core weights. */
@@ -538,6 +559,15 @@ kn_policy_ctx_t *kn_policy_ctx_create(void) {
     ctx->clear_sign = 1;
     ctx->react.last_target_id = -1;
     ctx->last_dt_s = 0.05;
+    kn_squad_board_reset(&ctx->owned_squad, 0);
+    ctx->shared_squad = NULL;
+    memset(&ctx->last_squad_dec, 0, sizeof(ctx->last_squad_dec));
+    ctx->last_squad_dec.focus_sid = -1;
+    ctx->last_squad_dec.trade_target_sid = -1;
+    ctx->last_squad_dec.zero_wallhack_active = 1;
+    ctx->flank_side = 1.0;
+    ctx->flank_timer_s = 3.0;
+    ctx->last_damage_enemy_sid = -1;
     kn_rng_seed(&ctx->rng, 0x9E3779B97F4A7C15ULL);
     return ctx;
 }
@@ -548,10 +578,12 @@ void kn_policy_ctx_destroy(kn_policy_ctx_t *ctx) {
     free(ctx);
 }
 
+static void kn_policy_ctx_full_reset(kn_policy_ctx_t *ctx);
+
 int kn_policy_ctx_init(kn_policy_ctx_t *ctx, const char *weights_path) {
     if (!ctx || !weights_path || !*weights_path) return -1;
     if (ctx->ready) {
-        kn_policy_ctx_reset_peers(ctx);
+        kn_policy_ctx_full_reset(ctx);
         return 0;
     }
     if (g_core_refs == 0) {
@@ -574,7 +606,7 @@ int kn_policy_ctx_init(kn_policy_ctx_t *ctx, const char *weights_path) {
         fflush(stderr);
     }
     g_core_refs++;
-    kn_policy_ctx_reset_peers(ctx);
+    kn_policy_ctx_full_reset(ctx);
     ctx->ready = 1;
     ctx->inferences = 0;
     return 0;
@@ -700,7 +732,7 @@ int kn_policy_ctx_map_box_count(const kn_policy_ctx_t *ctx) {
 
 int kn_policy_ctx_ready(const kn_policy_ctx_t *ctx) { return ctx ? ctx->ready : 0; }
 
-void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
+static void kn_policy_ctx_full_reset(kn_policy_ctx_t *ctx) {
     if (!ctx) return;
     memset(ctx->peers, 0, sizeof(ctx->peers));
     ctx->peer_count = 0;
@@ -755,6 +787,12 @@ void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
     ctx->los_cache_sid = -1;
     ctx->los_cache_valid = 0;
     ctx->los_cache_visible = 0;
+    ctx->los_cache_self_pos[0] = ctx->los_cache_self_pos[1] = ctx->los_cache_self_pos[2] = 0.0;
+    ctx->los_cache_self_crouch = 0;
+    ctx->los_cache_enemy_pos[0] = ctx->los_cache_enemy_pos[1] = ctx->los_cache_enemy_pos[2] = 0.0;
+    ctx->los_cache_enemy_crouch = 0;
+    ctx->los_cache_enemy_aim_frac = 0.0;
+    ctx->last_reacted = 0;
     ctx->prev_self_hp = 100.0;
     ctx->prev_self_hp_valid = 0;
     ctx->last_damaged_from[0] = ctx->last_damaged_from[1] = ctx->last_damaged_from[2] = 0.0;
@@ -783,6 +821,24 @@ void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
     ctx->nav_prev_wp[0] = ctx->nav_prev_wp[1] = ctx->nav_prev_wp[2] = 0.0;
     ctx->nav_prev_wp_valid = 0;
     ctx->low_spd_s = 0.0;
+    kn_squad_board_reset(&ctx->owned_squad, 0);
+    memset(&ctx->last_squad_dec, 0, sizeof(ctx->last_squad_dec));
+    ctx->last_squad_dec.focus_sid = -1;
+    ctx->last_squad_dec.trade_target_sid = -1;
+    ctx->last_squad_dec.zero_wallhack_active = 1;
+    ctx->flank_side = (ctx->self_sid & 1) ? 1.0 : -1.0;
+    ctx->flank_timer_s = 3.0;
+    ctx->last_damage_enemy_sid = -1;
+}
+
+/* Refresh only the peer table (preserving reaction timer, camera velocity,
+ * lock hysteresis, ADS counters, and A* nav path across per-tick snapshot
+ * callers such as kn_arena_bench). Full round resets use kn_policy_ctx_init. */
+void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
+    if (!ctx) return;
+    memset(ctx->peers, 0, sizeof(ctx->peers));
+    ctx->peer_count = 0;
+    ctx->los_cache_valid = 0;
 }
 
 int kn_policy_ctx_update_peer(kn_policy_ctx_t *ctx, const kn_policy_peer_t *peer) {
@@ -1104,6 +1160,610 @@ static int kn_react_update(kn_policy_ctx_t *ctx, int has_los_target, int32_t tar
     return ctx->react.reaction_remaining_s <= 0.0;
 }
 
+static inline kn_squad_blackboard_t *ctx_active_squad(kn_policy_ctx_t *ctx) {
+    if (!ctx) return NULL;
+    return ctx->shared_squad ? ctx->shared_squad : &ctx->owned_squad;
+}
+
+static inline const kn_squad_blackboard_t *ctx_active_squad_const(const kn_policy_ctx_t *ctx) {
+    if (!ctx) return NULL;
+    return ctx->shared_squad ? ctx->shared_squad : &ctx->owned_squad;
+}
+
+const char *kn_squad_role_name(kn_squad_role_t role) {
+    switch (role) {
+        case KN_SQUAD_ROLE_POINT: return "Point";
+        case KN_SQUAD_ROLE_SUPPORT: return "Support";
+        case KN_SQUAD_ROLE_FLANKER: return "Flanker";
+        case KN_SQUAD_ROLE_OBJECTIVE: return "ObjectiveHolder";
+        case KN_SQUAD_ROLE_LURKER: return "Lurker";
+    }
+    return "Point";
+}
+
+const char *kn_squad_behaviour_name(kn_squad_behaviour_t beh) {
+    switch (beh) {
+        case KN_BEH_NONE: return "None";
+        case KN_BEH_TRADE_ON_CONTACT: return "TradeOnContact";
+        case KN_BEH_ROTATE_ON_CALLOUT: return "RotateOnCallout";
+        case KN_BEH_HOLD_ANGLE: return "HoldAngle";
+        case KN_BEH_AVOID_OVEREXTEND: return "AvoidOverextend";
+        case KN_BEH_BREAK_PUSH: return "BreakPushUtility";
+        case KN_BEH_RETREAT_OUTNUMBERED: return "RetreatWhenOutnumbered";
+    }
+    return "None";
+}
+
+void kn_squad_board_reset(kn_squad_blackboard_t *bb, int32_t team) {
+    if (!bb) return;
+    memset(bb, 0, sizeof(*bb));
+    bb->team = team;
+    bb->focus_sid = -1;
+    bb->obj_holder_sid = -1;
+    for (int i = 0; i < KN_SQUAD_MAX_CALLOUTS; i++) {
+        bb->callouts[i].enemy_sid = -1;
+        bb->callouts[i].spotter_sid = -1;
+    }
+    for (int i = 0; i < KN_SQUAD_MAX_LOCKS; i++) {
+        bb->locks[i].owner_sid = -1;
+        bb->locks[i].target_sid = -1;
+    }
+}
+
+static kn_squad_callout_t *sq_callout_mut(kn_squad_blackboard_t *bb, int32_t enemy_sid) {
+    if (!bb || enemy_sid < 0) return NULL;
+    for (int i = 0; i < bb->callout_count; i++) {
+        if (bb->callouts[i].enemy_sid == enemy_sid) return &bb->callouts[i];
+    }
+    return NULL;
+}
+
+const kn_squad_callout_t *kn_squad_board_find_callout(const kn_squad_blackboard_t *bb,
+                                                      int32_t enemy_sid) {
+    if (!bb || enemy_sid < 0) return NULL;
+    for (int i = 0; i < bb->callout_count; i++) {
+        if (bb->callouts[i].enemy_sid == enemy_sid) return &bb->callouts[i];
+    }
+    return NULL;
+}
+
+int kn_squad_board_has_fresh_callout(const kn_squad_blackboard_t *bb,
+                                     int32_t enemy_sid, double max_age_s) {
+    const kn_squad_callout_t *c = kn_squad_board_find_callout(bb, enemy_sid);
+    return (c && c->age_s <= max_age_s) ? 1 : 0;
+}
+
+int kn_squad_board_post_callout(kn_squad_blackboard_t *bb, int32_t spotter_sid,
+                                int32_t enemy_sid, const double pos[3],
+                                const double vel[3], double hp, double max_hp,
+                                int has_los, int from_damage) {
+    /* Strict zero-wallhack invariant: refuse unperceived enemy reports. */
+    if (!bb || enemy_sid < 0 || !pos || (!has_los && !from_damage)) return -1;
+
+    kn_squad_callout_t *c = sq_callout_mut(bb, enemy_sid);
+    if (!c) {
+        if (bb->callout_count < KN_SQUAD_MAX_CALLOUTS) {
+            c = &bb->callouts[bb->callout_count++];
+        } else {
+            /* Evict stalest entry. */
+            int oldest = 0;
+            for (int i = 1; i < bb->callout_count; i++) {
+                if (bb->callouts[i].age_s > bb->callouts[oldest].age_s) oldest = i;
+            }
+            c = &bb->callouts[oldest];
+        }
+        memset(c, 0, sizeof(*c));
+        c->enemy_sid = enemy_sid;
+        c->spotter_sid = spotter_sid;
+    }
+
+    c->pos[0] = pos[0];
+    c->pos[1] = pos[1];
+    c->pos[2] = pos[2];
+    if (vel) {
+        c->vel[0] = vel[0];
+        c->vel[1] = vel[1];
+        c->vel[2] = vel[2];
+    }
+    if (hp >= 0.0) c->hp = hp;
+    c->max_hp = (max_hp > 0.0) ? max_hp : 100.0;
+    c->age_s = 0.0;
+    c->visible_now = has_los ? 1 : c->visible_now;
+    c->from_damage = from_damage ? 1 : c->from_damage;
+    if (has_los) {
+        if (c->spotter_sid != spotter_sid) c->spotter_count++;
+        else if (c->spotter_count < 1) c->spotter_count = 1;
+    }
+    if (c->spotter_sid < 0) c->spotter_sid = spotter_sid;
+    return 0;
+}
+
+void kn_squad_board_release_locks_by(kn_squad_blackboard_t *bb, int32_t owner_sid) {
+    if (!bb || owner_sid < 0) return;
+    int w = 0;
+    for (int i = 0; i < bb->lock_count; i++) {
+        if (bb->locks[i].owner_sid == owner_sid || bb->locks[i].target_sid == owner_sid) continue;
+        if (w != i) bb->locks[w] = bb->locks[i];
+        w++;
+    }
+    bb->lock_count = w;
+}
+
+int kn_squad_board_is_locked_by_other(const kn_squad_blackboard_t *bb,
+                                      int32_t owner_sid, int32_t target_sid) {
+    if (!bb || target_sid < 0) return 0;
+    if (bb->focus_sid == target_sid) return 0; /* Focus target is shared for focus fire. */
+    for (int i = 0; i < bb->lock_count; i++) {
+        const kn_squad_angle_lock_t *lk = &bb->locks[i];
+        if (lk->target_sid == target_sid && lk->owner_sid != owner_sid && lk->ttl_s > 0.0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int kn_squad_board_try_lock_angle(kn_squad_blackboard_t *bb, int32_t owner_sid,
+                                  int32_t target_sid, const double anchor_pos[3],
+                                  double yaw) {
+    if (!bb || owner_sid < 0) return 0;
+    for (int i = 0; i < bb->lock_count; i++) {
+        kn_squad_angle_lock_t *lk = &bb->locks[i];
+        if (target_sid >= 0 && lk->target_sid == target_sid) {
+            if (lk->owner_sid == owner_sid || lk->ttl_s <= 0.0) {
+                lk->owner_sid = owner_sid;
+                if (anchor_pos) {
+                    lk->anchor_pos[0] = anchor_pos[0];
+                    lk->anchor_pos[1] = anchor_pos[1];
+                    lk->anchor_pos[2] = anchor_pos[2];
+                }
+                lk->yaw = yaw;
+                lk->ttl_s = KN_SQUAD_LOCK_TTL_S;
+                return 1;
+            }
+            return 0;
+        }
+    }
+    if (bb->lock_count >= KN_SQUAD_MAX_LOCKS) return 0;
+    kn_squad_angle_lock_t *lk = &bb->locks[bb->lock_count++];
+    lk->owner_sid = owner_sid;
+    lk->target_sid = target_sid;
+    if (anchor_pos) {
+        lk->anchor_pos[0] = anchor_pos[0];
+        lk->anchor_pos[1] = anchor_pos[1];
+        lk->anchor_pos[2] = anchor_pos[2];
+    } else {
+        lk->anchor_pos[0] = lk->anchor_pos[1] = lk->anchor_pos[2] = 0.0;
+    }
+    lk->yaw = yaw;
+    lk->ttl_s = KN_SQUAD_LOCK_TTL_S;
+    return 1;
+}
+
+int kn_squad_board_set_objective(kn_squad_blackboard_t *bb, int active,
+                                 const double obj_pos[3], int32_t holder_sid) {
+    if (!bb) return -1;
+    bb->obj_active = active ? 1 : 0;
+    bb->obj_holder_sid = holder_sid;
+    if (active && obj_pos) {
+        bb->obj_pos[0] = obj_pos[0];
+        bb->obj_pos[1] = obj_pos[1];
+        bb->obj_pos[2] = obj_pos[2];
+    }
+    return 0;
+}
+
+void kn_squad_board_on_death(kn_squad_blackboard_t *bb, int32_t victim_sid,
+                             int32_t killer_sid, const double killer_pos[3],
+                             int same_team_victim) {
+    if (!bb || victim_sid < 0) return;
+    kn_squad_board_release_locks_by(bb, victim_sid);
+    if (same_team_victim && killer_sid >= 0 && killer_sid != victim_sid && killer_pos) {
+        if (bb->trade_count < KN_SQUAD_MAX_KILLS) {
+            kn_squad_trade_t *tr = &bb->trades[bb->trade_count++];
+            tr->victim_sid = victim_sid;
+            tr->killer_sid = killer_sid;
+            tr->killer_pos[0] = killer_pos[0];
+            tr->killer_pos[1] = killer_pos[1];
+            tr->killer_pos[2] = killer_pos[2];
+            tr->age_s = 0.0;
+            tr->traded = 0;
+        }
+        /* Post real damage/kill callout so Support can TradeOnContact. */
+        kn_squad_board_post_callout(bb, victim_sid, killer_sid, killer_pos,
+                                    NULL, -1.0, 100.0, 0, 1);
+    } else if (!same_team_victim) {
+        /* Enemy died: mark any matching pending trade as traded. */
+        for (int i = bb->trade_count - 1; i >= 0; i--) {
+            kn_squad_trade_t *tr = &bb->trades[i];
+            if (!tr->traded && tr->killer_sid == victim_sid &&
+                tr->age_s <= KN_SQUAD_TRADE_WINDOW_S) {
+                tr->traded = 1;
+                break;
+            }
+        }
+        /* Drop callout for dead enemy. */
+        int w = 0;
+        for (int i = 0; i < bb->callout_count; i++) {
+            if (bb->callouts[i].enemy_sid == victim_sid) continue;
+            if (w != i) bb->callouts[w] = bb->callouts[i];
+            w++;
+        }
+        bb->callout_count = w;
+        if (bb->focus_sid == victim_sid) bb->focus_sid = -1;
+    }
+}
+
+void kn_squad_board_tick(kn_squad_blackboard_t *bb, double dt_s) {
+    if (!bb) return;
+    if (!(dt_s > 0.0) || dt_s > 0.5) dt_s = 0.05;
+
+    int cw = 0;
+    int fresh_n = 0;
+    for (int i = 0; i < bb->callout_count; i++) {
+        kn_squad_callout_t *c = &bb->callouts[i];
+        c->age_s += dt_s;
+        if (c->age_s > 0.15) {
+            c->visible_now = 0;
+            c->spotter_count = 0;
+        }
+        if (c->age_s > KN_SQUAD_MEMORY_S) continue;
+        if (c->age_s <= KN_SQUAD_CALLOUT_FRESH_S) fresh_n++;
+        if (cw != i) bb->callouts[cw] = *c;
+        cw++;
+    }
+    bb->callout_count = cw;
+    bb->known_enemy_count = fresh_n;
+
+    /* Detect coordinated enemy push (2+ fresh callouts within 185u). */
+    bb->push_detected = 0;
+    for (int i = 0; i < bb->callout_count && !bb->push_detected; i++) {
+        if (bb->callouts[i].age_s > KN_SQUAD_FOCUS_FRESH_S) continue;
+        for (int j = i + 1; j < bb->callout_count; j++) {
+            if (bb->callouts[j].age_s > KN_SQUAD_FOCUS_FRESH_S) continue;
+            double d = hypot(bb->callouts[i].pos[0] - bb->callouts[j].pos[0],
+                             bb->callouts[i].pos[2] - bb->callouts[j].pos[2]);
+            if (d <= 185.0) {
+                bb->push_detected = 1;
+                break;
+            }
+        }
+    }
+
+    int tw = 0;
+    for (int i = 0; i < bb->trade_count; i++) {
+        kn_squad_trade_t *tr = &bb->trades[i];
+        tr->age_s += dt_s;
+        if (tr->age_s > KN_SQUAD_TRADE_WINDOW_S) continue;
+        if (tw != i) bb->trades[tw] = *tr;
+        tw++;
+    }
+    bb->trade_count = tw;
+
+    int lw = 0;
+    for (int i = 0; i < bb->lock_count; i++) {
+        kn_squad_angle_lock_t *lk = &bb->locks[i];
+        lk->ttl_s -= dt_s;
+        if (lk->ttl_s <= 0.0) continue;
+        if (lw != i) bb->locks[lw] = *lk;
+        lw++;
+    }
+    bb->lock_count = lw;
+
+    if (bb->rotate.active) {
+        bb->rotate.age_s += dt_s;
+        if (bb->rotate.age_s > KN_SQUAD_CALLOUT_FRESH_S) {
+            bb->rotate.active = 0;
+            bb->rotate.priority = 0;
+        }
+    }
+
+    /* Focus-fire target selection: low HP + multi-spotter + vis + obj proximity + hysteresis. */
+    int32_t prev_focus = bb->focus_sid;
+    int32_t best_sid = -1;
+    double best_score = -1e30;
+    for (int i = 0; i < bb->callout_count; i++) {
+        const kn_squad_callout_t *c = &bb->callouts[i];
+        if (c->age_s > KN_SQUAD_FOCUS_FRESH_S) continue;
+        double max_hp = (c->max_hp > 1.0) ? c->max_hp : 100.0;
+        double hp_frac = clamp_d(c->hp / max_hp, 0.0, 1.0);
+        double low_hp = (1.0 - hp_frac) * 3.5;
+        double spotters = (double)c->spotter_count * 1.5;
+        double vis = c->visible_now ? 2.0 : 0.0;
+        double obj_b = (bb->obj_active &&
+                        hypot(c->pos[0] - bb->obj_pos[0], c->pos[2] - bb->obj_pos[2]) <= 110.0)
+                           ? 2.0
+                           : 0.0;
+        double prox = 150.0 / (hypot(c->pos[0] - bb->centroid[0],
+                                     c->pos[2] - bb->centroid[2]) + 40.0);
+        double hyst = (c->enemy_sid == prev_focus) ? 0.75 : 0.0;
+        double sc = low_hp + spotters + vis + obj_b + prox + hyst;
+        if (sc > best_score) {
+            best_score = sc;
+            best_sid = c->enemy_sid;
+        }
+    }
+    bb->focus_sid = best_sid;
+}
+
+static kn_squad_role_t kn_squad_assign_role(const kn_policy_ctx_t *ctx,
+                                            const kn_policy_peer_t *self,
+                                            kn_squad_blackboard_t *bb) {
+    if (!ctx || !self || !bb) return KN_SQUAD_ROLE_POINT;
+    int32_t ally_sids[KN_POLICY_MAX_PEERS];
+    int n = 0;
+    double sum_x = 0.0, sum_y = 0.0, sum_z = 0.0;
+    for (int i = 0; i < ctx->peer_count; i++) {
+        const kn_policy_peer_t *p = &ctx->peers[i];
+        if (!p->seen || !p->alive) continue;
+        if (p->sid == self->sid || (self->team > 0 && p->team == self->team)) {
+            ally_sids[n++] = p->sid;
+            sum_x += p->x;
+            sum_y += p->y;
+            sum_z += p->z;
+        }
+    }
+    if (n <= 0) return KN_SQUAD_ROLE_POINT;
+    bb->alive_count = n;
+    bb->centroid[0] = sum_x / (double)n;
+    bb->centroid[1] = sum_y / (double)n;
+    bb->centroid[2] = sum_z / (double)n;
+
+    if (n == 1) return KN_SQUAD_ROLE_POINT;
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (ally_sids[j] < ally_sids[i]) {
+                int32_t tmp = ally_sids[i];
+                ally_sids[i] = ally_sids[j];
+                ally_sids[j] = tmp;
+            }
+        }
+    }
+    int rank = 0;
+    for (int i = 0; i < n; i++) {
+        if (ally_sids[i] == self->sid) {
+            rank = i;
+            break;
+        }
+    }
+    if (bb->obj_active && rank == 0) return KN_SQUAD_ROLE_OBJECTIVE;
+    switch (rank % 4) {
+        case 0: return KN_SQUAD_ROLE_POINT;
+        case 1: return KN_SQUAD_ROLE_SUPPORT;
+        case 2: return KN_SQUAD_ROLE_FLANKER;
+        default: return KN_SQUAD_ROLE_LURKER;
+    }
+}
+
+static void kn_squad_eval_decision(kn_policy_ctx_t *ctx,
+                                   const kn_policy_peer_t *self,
+                                   int has_visible_enemy,
+                                   double dt,
+                                   kn_squad_decision_t *out) {
+    memset(out, 0, sizeof(*out));
+    out->focus_sid = -1;
+    out->trade_target_sid = -1;
+    out->zero_wallhack_active = 1;
+    if (!ctx || !self) return;
+
+    kn_squad_blackboard_t *bb = ctx_active_squad(ctx);
+    if (!bb) return;
+    if (self->team > 0 && bb->team == 0) bb->team = self->team;
+
+    ctx->flank_timer_s -= dt;
+    if (ctx->flank_timer_s <= 0.0) {
+        ctx->flank_side = (ctx->flank_side >= 0.0) ? -1.0 : 1.0;
+        ctx->flank_timer_s = 6.0;
+    }
+
+    kn_squad_role_t role = kn_squad_assign_role(ctx, self, bb);
+    out->role = role;
+    out->focus_sid = bb->focus_sid;
+
+    /* Find nearest alive teammate (only if team mode). */
+    const kn_policy_peer_t *nearest_ally = NULL;
+    double nearest_ally_d = 1e30;
+    if (self->team > 0) {
+        for (int i = 0; i < ctx->peer_count; i++) {
+            const kn_policy_peer_t *p = &ctx->peers[i];
+            if (!p->seen || !p->alive || p->sid == self->sid || p->team != self->team) continue;
+            double d = hypot(p->x - self->x, p->z - self->z);
+            if (d < nearest_ally_d) {
+                nearest_ally_d = d;
+                nearest_ally = p;
+            }
+        }
+    }
+
+    double hp_frac = (self->max_hp > 0.0) ? (self->hp / self->max_hp) : 1.0;
+
+    /* 1. BreakPush suppression on coordinated enemy push. */
+    if (bb->push_detected && (role == KN_SQUAD_ROLE_SUPPORT || role == KN_SQUAD_ROLE_FLANKER)) {
+        out->should_suppress = 1;
+        out->behaviour = KN_BEH_BREAK_PUSH;
+    }
+
+    /* 2. RetreatWhenOutnumbered */
+    if (nearest_ally && hp_frac < 0.48 && bb->alive_count < bb->known_enemy_count) {
+        out->behaviour = KN_BEH_RETREAT_OUTNUMBERED;
+        out->has_rotate_goal = 1;
+        out->rotate_goal[0] = nearest_ally->x;
+        out->rotate_goal[1] = nearest_ally->y;
+        out->rotate_goal[2] = nearest_ally->z;
+        return;
+    }
+
+    /* 3. TradeOnContact (Support or sole bot trades pending kill within 3.5s). */
+    const kn_squad_trade_t *pending = NULL;
+    for (int i = bb->trade_count - 1; i >= 0; i--) {
+        if (!bb->trades[i].traded && bb->trades[i].age_s <= KN_SQUAD_TRADE_WINDOW_S) {
+            pending = &bb->trades[i];
+            break;
+        }
+    }
+    if (pending) {
+        out->behaviour = KN_BEH_TRADE_ON_CONTACT;
+        out->trade_target_sid = pending->killer_sid;
+        out->has_rotate_goal = 1;
+        out->rotate_goal[0] = pending->killer_pos[0];
+        out->rotate_goal[1] = pending->killer_pos[1];
+        out->rotate_goal[2] = pending->killer_pos[2];
+        bb->rotate.active = 1;
+        bb->rotate.holder_sid = self->sid;
+        bb->rotate.goal_pos[0] = pending->killer_pos[0];
+        bb->rotate.goal_pos[1] = pending->killer_pos[1];
+        bb->rotate.goal_pos[2] = pending->killer_pos[2];
+        bb->rotate.priority = 4;
+        bb->rotate.age_s = 0.0;
+        return;
+    }
+
+    const kn_squad_callout_t *fe =
+        (bb->focus_sid >= 0) ? kn_squad_board_find_callout(bb, bb->focus_sid) : NULL;
+    if (fe && fe->age_s > KN_SQUAD_CALLOUT_FRESH_S) fe = NULL;
+
+    /* 4. Role-driven shared-blackboard routing (strictly from real callouts). */
+    if (role == KN_SQUAD_ROLE_POINT && nearest_ally &&
+        nearest_ally_d > KN_SQUAD_OVEREXTEND_DIST && bb->known_enemy_count >= 2 && fe) {
+        out->behaviour = KN_BEH_AVOID_OVEREXTEND;
+        out->has_rotate_goal = 1;
+        out->rotate_goal[0] = 0.5 * (self->x + nearest_ally->x);
+        out->rotate_goal[1] = self->y;
+        out->rotate_goal[2] = 0.5 * (self->z + nearest_ally->z);
+        out->hold_angle = 1;
+        out->look_at[0] = fe->pos[0];
+        out->look_at[1] = fe->pos[1];
+        out->look_at[2] = fe->pos[2];
+        return;
+    }
+
+    if (fe && !has_visible_enemy) {
+        if (role == KN_SQUAD_ROLE_FLANKER) {
+            double dx = fe->pos[0] - bb->centroid[0];
+            double dz = fe->pos[2] - bb->centroid[2];
+            double len = hypot(dx, dz);
+            if (len < 1.0) len = 1.0;
+            double px = (-dz / len) * ctx->flank_side * KN_SQUAD_FLANK_OFFSET;
+            double pz = (dx / len) * ctx->flank_side * KN_SQUAD_FLANK_OFFSET;
+            out->behaviour = KN_BEH_ROTATE_ON_CALLOUT;
+            out->has_rotate_goal = 1;
+            out->rotate_goal[0] = fe->pos[0] + px;
+            out->rotate_goal[1] = fe->pos[1];
+            out->rotate_goal[2] = fe->pos[2] + pz;
+            double yaw = atan2(-(fe->pos[0] - self->x), -(fe->pos[2] - self->z));
+            kn_squad_board_try_lock_angle(bb, self->sid, fe->enemy_sid, out->rotate_goal, yaw);
+        } else if (role == KN_SQUAD_ROLE_LURKER &&
+                   hypot(self->x - fe->pos[0], self->z - fe->pos[2]) <= KN_SQUAD_LURK_RANGE) {
+            out->behaviour = KN_BEH_HOLD_ANGLE;
+            out->hold_angle = 1;
+            out->look_at[0] = fe->pos[0];
+            out->look_at[1] = fe->pos[1];
+            out->look_at[2] = fe->pos[2];
+            double yaw = atan2(-(fe->pos[0] - self->x), -(fe->pos[2] - self->z));
+            double self_pos[3] = {self->x, self->y, self->z};
+            kn_squad_board_try_lock_angle(bb, self->sid, fe->enemy_sid, self_pos, yaw);
+        } else {
+            out->behaviour = KN_BEH_ROTATE_ON_CALLOUT;
+            out->has_rotate_goal = 1;
+            out->rotate_goal[0] = fe->pos[0];
+            out->rotate_goal[1] = fe->pos[1];
+            out->rotate_goal[2] = fe->pos[2];
+            bb->rotate.active = 1;
+            bb->rotate.holder_sid = self->sid;
+            bb->rotate.goal_pos[0] = fe->pos[0];
+            bb->rotate.goal_pos[1] = fe->pos[1];
+            bb->rotate.goal_pos[2] = fe->pos[2];
+            bb->rotate.priority = 2;
+            bb->rotate.age_s = 0.0;
+        }
+        return;
+    }
+
+    if (bb->obj_active && !has_visible_enemy) {
+        out->has_rotate_goal = 1;
+        out->rotate_goal[0] = bb->obj_pos[0];
+        out->rotate_goal[1] = bb->obj_pos[1];
+        out->rotate_goal[2] = bb->obj_pos[2];
+        if (role == KN_SQUAD_ROLE_OBJECTIVE) {
+            out->behaviour = KN_BEH_HOLD_ANGLE;
+            out->hold_angle = 1;
+            out->look_at[0] = bb->obj_pos[0];
+            out->look_at[1] = bb->obj_pos[1];
+            out->look_at[2] = bb->obj_pos[2];
+        }
+    }
+}
+
+void kn_policy_ctx_set_squad_board(kn_policy_ctx_t *ctx, kn_squad_blackboard_t *bb) {
+    if (!ctx) return;
+    ctx->shared_squad = bb;
+}
+
+kn_squad_blackboard_t *kn_policy_ctx_squad_board(kn_policy_ctx_t *ctx) {
+    return ctx_active_squad(ctx);
+}
+
+void kn_policy_ctx_squad_on_death(kn_policy_ctx_t *ctx, int32_t victim_sid,
+                                  int32_t killer_sid) {
+    if (!ctx) return;
+    kn_squad_blackboard_t *bb = ctx_active_squad(ctx);
+    const kn_policy_peer_t *self = (ctx->self_sid >= 0) ? peer_by_sid(ctx, ctx->self_sid) : NULL;
+    const kn_policy_peer_t *vp = (victim_sid >= 0) ? peer_by_sid(ctx, victim_sid) : NULL;
+    const kn_policy_peer_t *kp = (killer_sid >= 0) ? peer_by_sid(ctx, killer_sid) : NULL;
+    int same_team = 0;
+    if (self && vp) {
+        if (vp->sid == self->sid) same_team = 1;
+        else if (self->team > 0 && vp->team == self->team) same_team = 1;
+    }
+    double kpos[3];
+    const double *kpos_ptr = NULL;
+    if (kp && kp->seen) {
+        kpos[0] = kp->x;
+        kpos[1] = kp->y;
+        kpos[2] = kp->z;
+        kpos_ptr = kpos;
+    }
+    kn_squad_board_on_death(bb, victim_sid, killer_sid, kpos_ptr, same_team);
+}
+
+kn_squad_role_t kn_policy_ctx_last_role(const kn_policy_ctx_t *ctx) {
+    return ctx ? ctx->last_squad_dec.role : KN_SQUAD_ROLE_POINT;
+}
+
+kn_squad_behaviour_t kn_policy_ctx_last_behaviour(const kn_policy_ctx_t *ctx) {
+    return ctx ? ctx->last_squad_dec.behaviour : KN_BEH_NONE;
+}
+
+int32_t kn_policy_ctx_last_focus_sid(const kn_policy_ctx_t *ctx) {
+    return ctx ? ctx->last_squad_dec.focus_sid : -1;
+}
+
+int kn_policy_ctx_last_squad_decision(const kn_policy_ctx_t *ctx,
+                                      kn_squad_decision_t *out) {
+    if (!ctx || !out) return -1;
+    *out = ctx->last_squad_dec;
+    return 0;
+}
+
+void kn_policy_squad_on_death(int32_t victim_sid, int32_t killer_sid) {
+    kn_policy_ctx_squad_on_death(&g_default_ctx, victim_sid, killer_sid);
+}
+
+int kn_policy_last_role(void) {
+    return (int)kn_policy_ctx_last_role(&g_default_ctx);
+}
+
+int kn_policy_last_behaviour(void) {
+    return (int)kn_policy_ctx_last_behaviour(&g_default_ctx);
+}
+
+int32_t kn_policy_last_focus_sid(void) {
+    return kn_policy_ctx_last_focus_sid(&g_default_ctx);
+}
+
+int kn_policy_last_squad_decision(kn_squad_decision_t *out) {
+    return kn_policy_ctx_last_squad_decision(&g_default_ctx, out);
+}
+
 /* ------------------------------------------------------------------ */
 /* Observation                                                         */
 /* ------------------------------------------------------------------ */
@@ -1123,25 +1783,41 @@ static double kn_enemy_aim_frac(const kn_policy_peer_t *p) {
 
 static float kn_weapon_range_for_id(int32_t weapon_id);
 
-static int peer_is_visible_enemy(kn_policy_ctx_t *ctx,
-                                 const kn_policy_peer_t *self,
-                                 const kn_policy_peer_t *p,
-                                 double max_range) {
+/*
+ * Single canonical raw per-tick LOS check shared by pick_enemy, build_obs
+ * (obs[25]), and kn_policy_ctx_input (has_visible_enemy).
+ * Chest height 0.60 matches KrunkNative/shared/src/bot_policy.c:74-83.
+ * Busts the cached result whenever self/enemy moves more than epsilon or
+ * stance/aim_frac changes.
+ */
+static int kn_compute_raw_los(kn_policy_ctx_t *ctx,
+                              const kn_policy_peer_t *self,
+                              const kn_policy_peer_t *p,
+                              double aim_pt_out[3]) {
     if (!ctx || !self || !p) return 0;
-    if (!p->seen || !p->alive) return 0;
-    if (p->sid == self->sid) return 0;
-    if (self->team > 0 && p->team > 0 && p->team == self->team) return 0;
-    double dx = p->x - self->x;
-    double dz = p->z - self->z;
-    double d = sqrt(dx * dx + dz * dz);
-    if (d > max_range) return 0;
-    if (ctx->los_cache_valid && ctx->los_cache_sid == p->sid) {
+    const double eps = 1e-4;
+    double aim_frac = kn_enemy_aim_frac(p);
+    if (ctx->los_cache_valid &&
+        ctx->los_cache_sid == p->sid &&
+        ctx->los_cache_self_crouch == self->crouching &&
+        ctx->los_cache_enemy_crouch == p->crouching &&
+        fabs(ctx->los_cache_enemy_aim_frac - aim_frac) <= eps &&
+        fabs(ctx->los_cache_self_pos[0] - self->x) <= eps &&
+        fabs(ctx->los_cache_self_pos[1] - self->y) <= eps &&
+        fabs(ctx->los_cache_self_pos[2] - self->z) <= eps &&
+        fabs(ctx->los_cache_enemy_pos[0] - p->x) <= eps &&
+        fabs(ctx->los_cache_enemy_pos[1] - p->y) <= eps &&
+        fabs(ctx->los_cache_enemy_pos[2] - p->z) <= eps) {
+        if (aim_pt_out) {
+            aim_pt_out[0] = ctx->los_cache_aim_pt[0];
+            aim_pt_out[1] = ctx->los_cache_aim_pt[1];
+            aim_pt_out[2] = ctx->los_cache_aim_pt[2];
+        }
         return ctx->los_cache_visible;
     }
     const kn_map_t *map = ctx_active_map(ctx);
-    double aim_frac = kn_enemy_aim_frac(p);
     double head_pt[3] = {p->x, p->y + KN_PLAYER_HEIGHT * aim_frac, p->z};
-    double chest_pt[3] = {p->x, p->y + KN_PLAYER_HEIGHT * 0.62, p->z};
+    double chest_pt[3] = {p->x, p->y + KN_PLAYER_HEIGHT * 0.60, p->z};
     int vis = 1;
     double aim_pt[3] = {head_pt[0], head_pt[1], head_pt[2]};
     if (map) {
@@ -1170,7 +1846,36 @@ static int peer_is_visible_enemy(kn_policy_ctx_t *ctx,
     ctx->los_cache_aim_pt[0] = aim_pt[0];
     ctx->los_cache_aim_pt[1] = aim_pt[1];
     ctx->los_cache_aim_pt[2] = aim_pt[2];
+    ctx->los_cache_self_pos[0] = self->x;
+    ctx->los_cache_self_pos[1] = self->y;
+    ctx->los_cache_self_pos[2] = self->z;
+    ctx->los_cache_self_crouch = self->crouching;
+    ctx->los_cache_enemy_pos[0] = p->x;
+    ctx->los_cache_enemy_pos[1] = p->y;
+    ctx->los_cache_enemy_pos[2] = p->z;
+    ctx->los_cache_enemy_crouch = p->crouching;
+    ctx->los_cache_enemy_aim_frac = aim_frac;
+    if (aim_pt_out) {
+        aim_pt_out[0] = aim_pt[0];
+        aim_pt_out[1] = aim_pt[1];
+        aim_pt_out[2] = aim_pt[2];
+    }
     return vis;
+}
+
+static int peer_is_visible_enemy(kn_policy_ctx_t *ctx,
+                                 const kn_policy_peer_t *self,
+                                 const kn_policy_peer_t *p,
+                                 double max_range) {
+    if (!ctx || !self || !p) return 0;
+    if (!p->seen || !p->alive) return 0;
+    if (p->sid == self->sid) return 0;
+    if (self->team > 0 && p->team > 0 && p->team == self->team) return 0;
+    double dx = p->x - self->x;
+    double dz = p->z - self->z;
+    double d = sqrt(dx * dx + dz * dz);
+    if (d > max_range) return 0;
+    return kn_compute_raw_los(ctx, self, p, NULL);
 }
 
 static const kn_policy_peer_t *pick_enemy(kn_policy_ctx_t *ctx,
@@ -1307,26 +2012,10 @@ static double kn_weapon_ads_min_dist(int32_t weapon_id) {
     return 10.0;
 }
 
-static const kn_policy_peer_t *pick_nearest_living_enemy(const kn_policy_ctx_t *ctx,
-                                                         const kn_policy_peer_t *self) {
-    const kn_policy_peer_t *best = NULL;
-    double best_d = 0.0;
-    if (!ctx || !self) return NULL;
-    for (int i = 0; i < ctx->peer_count; i++) {
-        const kn_policy_peer_t *p = &ctx->peers[i];
-        if (!p->seen || !p->alive) continue;
-        if (p->sid == self->sid) continue;
-        if (self->team > 0 && p->team > 0 && p->team == self->team) continue;
-        double dx = p->x - self->x;
-        double dz = p->z - self->z;
-        double d = sqrt(dx * dx + dz * dz);
-        if (!best || d < best_d) {
-            best = p;
-            best_d = d;
-        }
-    }
-    return best;
-}
+/* Zero-wallhack: pick_nearest_living_enemy() removed so unperceived enemies
+ * behind walls NEVER leak into observation, escape scoring, or A* navigation.
+ * Navigation uses ONLY self LOS, squad blackboard callouts (real LOS/damage),
+ * last_seen_enemy_pos, objectives, or patrol waypoints. */
 
 void kn_policy_build_feature_vector(const kn_bot_features_t *f, float o[48]) {
     if (!f || !o) return;
@@ -1494,18 +2183,31 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
 
         /* Track damage memory for threat_yaw_err (o[41]): require visible enemy or recent LOS, never a blind peer behind walls. */
         if (ctx->prev_self_hp_valid && self->hp < ctx->prev_self_hp) {
+            kn_squad_blackboard_t *bb = ctx_active_squad(ctx);
             if (enemy) {
                 ctx->last_damaged_from[0] = enemy->x;
                 ctx->last_damaged_from[1] = enemy->y;
                 ctx->last_damaged_from[2] = enemy->z;
                 ctx->has_damaged_from = 1;
                 ctx->damage_memory_s = KN_DAMAGE_MEMORY_S;
+                ctx->last_damage_enemy_sid = enemy->sid;
+                if (bb) {
+                    double epos[3] = {enemy->x, enemy->y, enemy->z};
+                    double evel[3] = {enemy->vx, enemy->vy, enemy->vz};
+                    kn_squad_board_post_callout(bb, self->sid, enemy->sid, epos, evel,
+                                                enemy->hp, enemy->max_hp, 1, 1);
+                }
             } else if (ctx->has_last_seen_enemy && ctx->last_seen_age_s <= 3.0) {
                 ctx->last_damaged_from[0] = ctx->last_seen_enemy_pos[0];
                 ctx->last_damaged_from[1] = ctx->last_seen_enemy_pos[1];
                 ctx->last_damaged_from[2] = ctx->last_seen_enemy_pos[2];
                 ctx->has_damaged_from = 1;
                 ctx->damage_memory_s = KN_DAMAGE_MEMORY_S;
+                if (bb && ctx->last_damage_enemy_sid >= 0) {
+                    kn_squad_board_post_callout(bb, self->sid, ctx->last_damage_enemy_sid,
+                                                ctx->last_seen_enemy_pos, NULL,
+                                                -1.0, 100.0, 0, 1);
+                }
             }
         }
         ctx->prev_self_hp = self->hp;
@@ -1541,28 +2243,15 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
             self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
             self->z,
         };
-        double aim_frac = kn_enemy_aim_frac(enemy);
-        double enemy_eye[3] = {enemy->x, enemy->y + KN_PLAYER_HEIGHT * aim_frac, enemy->z};
-        if (ctx->los_cache_valid && ctx->los_cache_sid == enemy->sid) {
-            has_los = ctx->los_cache_visible;
-        } else {
-            has_los = 1;
-            if (map) {
-                has_los = kn_map_segment_blocked(map, self_eye, enemy_eye) ? 0 : 1;
-            }
-            ctx->los_cache_sid = enemy->sid;
-            ctx->los_cache_valid = 1;
-            ctx->los_cache_visible = has_los;
-            ctx->los_cache_aim_pt[0] = enemy_eye[0];
-            ctx->los_cache_aim_pt[1] = enemy_eye[1];
-            ctx->los_cache_aim_pt[2] = enemy_eye[2];
-        }
+        double enemy_eye[3] = {enemy->x, enemy->y + KN_PLAYER_HEIGHT * kn_enemy_aim_frac(enemy), enemy->z};
+        has_los = kn_compute_raw_los(ctx, self, enemy, enemy_eye);
         if (!enemy->alive) has_los = 0;
 
         double yaw_to = atan2(-(enemy->x - self->x), -(enemy->z - self->z));
         float yaw_err = (float)wrap_pi(yaw_to - cur_yaw);
 
         int reacted = kn_react_update(ctx, has_los, enemy->sid, dt);
+        ctx->last_reacted = reacted;
         perceived = (has_los && reacted) ? 1 : 0;
 
         if (has_los) {
@@ -1571,6 +2260,15 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
             ctx->last_seen_enemy_pos[2] = enemy->z;
             ctx->has_last_seen_enemy = 1;
             ctx->last_seen_age_s = 0.0;
+            ctx->last_damage_enemy_sid = enemy->sid;
+            /* Post verified real-LOS contact callout to the squad blackboard. */
+            kn_squad_blackboard_t *bb = ctx_active_squad(ctx);
+            if (bb) {
+                double epos[3] = {enemy->x, enemy->y, enemy->z};
+                double evel[3] = {enemy->vx, enemy->vy, enemy->vz};
+                kn_squad_board_post_callout(bb, self->sid, enemy->sid, epos, evel,
+                                            enemy->hp, enemy->max_hp, 1, 0);
+            }
         } else {
             ctx->last_seen_age_s += dt;
             if (ctx->last_seen_age_s > 999.0) ctx->last_seen_age_s = 999.0;
@@ -1585,7 +2283,7 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
             feat.enemy_rel_vel[1] = rvy;
             feat.enemy_rel_vel[2] = rvz;
             feat.enemy_dist = (float)dist;
-            feat.enemy_los = perceived ? 1 : 0;
+            feat.enemy_los = has_los ? 1 : 0;
             feat.enemy_yaw_err = yaw_err;
             double horiz = dist > 1e-6 ? dist : 0.1;
             double pitch_to = atan2(enemy_eye[1] - self_eye[1], horiz);
@@ -1597,6 +2295,7 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
         }
     } else {
         (void)kn_react_update(ctx, 0, -1, dt);
+        ctx->last_reacted = 0;
         ctx->last_seen_age_s += dt;
         if (ctx->last_seen_age_s > 999.0) ctx->last_seen_age_s = 999.0;
     }
@@ -1656,16 +2355,23 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
         if (!has_los && (ctx->stuck_s >= KN_STUCK_TRIGGER_S || feat.rays_8[0] < 0.28f ||
                          feat.arc_clearance < 0.20f)) {
             if (ctx->escape_timer_s <= 0.0) {
-                const kn_policy_peer_t *nearest = pick_nearest_living_enemy(ctx, self);
+                /* Zero-wallhack: escape scoring uses only real-LOS/callout info,
+                 * never unperceived enemy positions behind walls. */
+                const kn_squad_blackboard_t *bb = ctx_active_squad_const(ctx);
+                const kn_squad_callout_t *fc =
+                    (bb && bb->focus_sid >= 0)
+                        ? kn_squad_board_find_callout(bb, bb->focus_sid)
+                        : NULL;
+                if (fc && fc->age_s > KN_SQUAD_CALLOUT_FRESH_S) fc = NULL;
                 int best_ray = 0;
                 double best_score = -1e9;
                 for (int i = 0; i < 8; i++) {
                     double score = (double)feat.rays_8[i];
                     if (i == 0 && feat.rays_8[0] < 0.25f) score -= 0.5;
                     if (i == 4) score -= 0.15; /* prefer turning left/right over backing straight up */
-                    if (nearest) {
-                        double ndx = nearest->x - self->x;
-                        double ndz = nearest->z - self->z;
+                    if (fc) {
+                        double ndx = fc->pos[0] - self->x;
+                        double ndz = fc->pos[2] - self->z;
                         double nd = hypot(ndx, ndz);
                         if (nd > 1e-3) {
                             double align = (dirs[i][0] * ndx + dirs[i][2] * ndz) / nd;
@@ -1698,7 +2404,16 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
             }
         }
         if (!updated_goal) {
-            if (enemy && (has_los || ctx->last_seen_age_s > 2.5)) {
+            /* Zero-wallhack: only set goal from real-LOS enemy, recent self
+             * sighting, or a fresh teammate callout on the squad blackboard. */
+            const kn_squad_blackboard_t *bb = ctx_active_squad_const(ctx);
+            const kn_squad_callout_t *fc =
+                (bb && bb->focus_sid >= 0)
+                    ? kn_squad_board_find_callout(bb, bb->focus_sid)
+                    : NULL;
+            if (fc && fc->age_s > KN_SQUAD_CALLOUT_FRESH_S) fc = NULL;
+
+            if (enemy && has_los) {
                 ctx->goal_pos[0] = enemy->x;
                 ctx->goal_pos[1] = enemy->y;
                 ctx->goal_pos[2] = enemy->z;
@@ -1710,15 +2425,18 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
                 ctx->goal_pos[2] = ctx->last_seen_enemy_pos[2];
                 ctx->goal_valid = 1;
                 updated_goal = 1;
-            } else {
-                const kn_policy_peer_t *nearest = pick_nearest_living_enemy(ctx, self);
-                if (nearest) {
-                    ctx->goal_pos[0] = nearest->x;
-                    ctx->goal_pos[1] = nearest->y;
-                    ctx->goal_pos[2] = nearest->z;
-                    ctx->goal_valid = 1;
-                    updated_goal = 1;
-                }
+            } else if (fc) {
+                ctx->goal_pos[0] = fc->pos[0];
+                ctx->goal_pos[1] = fc->pos[1];
+                ctx->goal_pos[2] = fc->pos[2];
+                ctx->goal_valid = 1;
+                updated_goal = 1;
+            } else if (bb && bb->obj_active) {
+                ctx->goal_pos[0] = bb->obj_pos[0];
+                ctx->goal_pos[1] = bb->obj_pos[1];
+                ctx->goal_pos[2] = bb->obj_pos[2];
+                ctx->goal_valid = 1;
+                updated_goal = 1;
             }
         }
         if (!updated_goal) {
@@ -1776,6 +2494,11 @@ void kn_policy_ctx_build_obs(kn_policy_ctx_t *ctx, double dt_ms, float out[48]) 
     if (!(dt > 0.0) || dt > 0.5) dt = 0.05;
     ctx->last_dt_s = dt;
     ctx->los_cache_valid = 0;
+    /* Tick owned squad blackboard (external shared boards are ticked by caller). */
+    if (!ctx->shared_squad) {
+        kn_squad_board_tick(&ctx->owned_squad, dt);
+    }
+
     const kn_policy_peer_t *self = (ctx->self_sid >= 0) ? peer_by_sid(ctx, ctx->self_sid) : NULL;
     const kn_policy_peer_t *enemy = self ? pick_enemy_hysteresis(ctx, self, dt) : NULL;
     build_obs(ctx, self, enemy, out);
@@ -1798,6 +2521,11 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     if (!(dt > 0.0) || dt > 0.5) dt = 0.05;
     ctx->last_dt_s = dt;
     ctx->los_cache_valid = 0;
+
+    /* Tick owned squad blackboard (external shared boards are ticked by caller). */
+    if (!ctx->shared_squad) {
+        kn_squad_board_tick(&ctx->owned_squad, dt);
+    }
 
     const kn_policy_peer_t *self = (ctx->self_sid >= 0) ? peer_by_sid(ctx, ctx->self_sid) : NULL;
     const kn_policy_peer_t *enemy = self ? pick_enemy_hysteresis(ctx, self, dt) : NULL;
@@ -1842,7 +2570,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         ctx->want_valid = 1;
     }
 
-    /* Reuse per-tick cached enemy LOS from pick_enemy_hysteresis/build_obs. */
+    /* Reuse the single canonical per-tick raw LOS truth from pick_enemy/build_obs. */
     int has_visible_enemy = 0;
     double target_aim_pt[3] = {0.0, 0.0, 0.0};
     if (enemy && self && enemy->alive && enemy->seen && enemy->sid != self->sid) {
@@ -1850,45 +2578,23 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         double lead_t = horiz / 2200.0;
         if (lead_t > 0.08) lead_t = 0.08;
         if (lead_t < 0.0) lead_t = 0.0;
-        if (ctx->los_cache_valid && ctx->los_cache_sid == enemy->sid) {
-            if (ctx->los_cache_visible) {
-                has_visible_enemy = 1;
-                target_aim_pt[0] = ctx->los_cache_aim_pt[0] + enemy->vx * lead_t;
-                target_aim_pt[1] = ctx->los_cache_aim_pt[1] + enemy->vy * lead_t * 0.4;
-                target_aim_pt[2] = ctx->los_cache_aim_pt[2] + enemy->vz * lead_t;
-            }
-        } else {
-            double self_eye[3] = {
-                self->x,
-                self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
-                self->z,
-            };
-            double aim_frac = kn_enemy_aim_frac(enemy);
-            double head_pt[3] = {
-                enemy->x + enemy->vx * lead_t,
-                enemy->y + KN_PLAYER_HEIGHT * aim_frac + enemy->vy * lead_t * 0.4,
-                enemy->z + enemy->vz * lead_t,
-            };
-            double chest_pt[3] = {
-                enemy->x + enemy->vx * lead_t,
-                enemy->y + KN_PLAYER_HEIGHT * 0.62 + enemy->vy * lead_t * 0.4,
-                enemy->z + enemy->vz * lead_t,
-            };
-            if (!map || !kn_map_segment_blocked(map, self_eye, head_pt)) {
-                has_visible_enemy = 1;
-                target_aim_pt[0] = head_pt[0];
-                target_aim_pt[1] = head_pt[1];
-                target_aim_pt[2] = head_pt[2];
-            } else if (!kn_map_segment_blocked(map, self_eye, chest_pt)) {
-                has_visible_enemy = 1;
-                target_aim_pt[0] = chest_pt[0];
-                target_aim_pt[1] = chest_pt[1];
-                target_aim_pt[2] = chest_pt[2];
-            }
+        double raw_aim_pt[3] = {0.0, 0.0, 0.0};
+        if (kn_compute_raw_los(ctx, self, enemy, raw_aim_pt)) {
+            has_visible_enemy = 1;
+            target_aim_pt[0] = raw_aim_pt[0] + enemy->vx * lead_t;
+            target_aim_pt[1] = raw_aim_pt[1] + enemy->vy * lead_t * 0.4;
+            target_aim_pt[2] = raw_aim_pt[2] + enemy->vz * lead_t;
         }
     }
 
-    int engaged = (has_visible_enemy && obs[25] > 0.5f) ? 1 : 0;
+    /* Reaction delay gates ONLY trigger pull / combat aim slew, never obs[25]. */
+    int engaged = (has_visible_enemy && ctx->last_reacted) ? 1 : 0;
+
+    /* Evaluate macro tactical spine decision (role, trade trigger, callout
+     * rotation, angle hold, overextend leash, outnumbered retreat). */
+    kn_squad_decision_t sq_dec;
+    kn_squad_eval_decision(ctx, self, has_visible_enemy, dt, &sq_dec);
+    ctx->last_squad_dec = sq_dec;
 
     /* Move: start from neural policy's (forward, strafe) output for combat;
      * exploration/patrol will strictly follow A* waypoints below. */
@@ -2026,16 +2732,28 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         ctx->nav_stuck_anchor_valid = 0;
     }
 
-    /* A* Navigation + Corner Pre-Aim + Patrol when not actively fighting in LOS. */
-    if (self && !engaged) {
+    /* A* Navigation + Corner Pre-Aim + Patrol when no visible enemy is in LOS
+     * (keeps combat eye-tracking active during the reaction window). */
+    if (self && !has_visible_enemy) {
         ctx->nav_repath_s -= dt;
         ctx->patrol_age_s += dt;
         double self_pt[3] = {self->x, self->y, self->z};
         double desired_goal[3] = {0.0, 0.0, 0.0};
         int have_goal = 0;
 
-        /* Priority 1: last seen enemy within 4s. */
-        if (ctx->has_last_seen_enemy && ctx->last_seen_age_s <= 4.0) {
+        /* Priority 1: Squad tactical spine decision (trade-on-contact,
+         * retreat outnumbered, avoid overextend, fresh teammate callout rotate,
+         * objective hold) - strictly zero-wallhack. */
+        if (sq_dec.has_rotate_goal) {
+            desired_goal[0] = sq_dec.rotate_goal[0];
+            desired_goal[1] = sq_dec.rotate_goal[1];
+            desired_goal[2] = sq_dec.rotate_goal[2];
+            if (hypot(desired_goal[0] - self->x, desired_goal[2] - self->z) > 8.0) {
+                have_goal = 1;
+            }
+        }
+        /* Priority 2: self's last seen enemy within 4s. */
+        if (!have_goal && ctx->has_last_seen_enemy && ctx->last_seen_age_s <= 4.0) {
             desired_goal[0] = ctx->last_seen_enemy_pos[0];
             desired_goal[1] = ctx->last_seen_enemy_pos[1];
             desired_goal[2] = ctx->last_seen_enemy_pos[2];
@@ -2043,17 +2761,8 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                 have_goal = 1;
             }
         }
-        /* Priority 2: nearest living enemy (navigated around walls via A*). */
-        if (!have_goal) {
-            const kn_policy_peer_t *nearest = pick_nearest_living_enemy(ctx, self);
-            if (nearest) {
-                desired_goal[0] = nearest->x;
-                desired_goal[1] = nearest->y;
-                desired_goal[2] = nearest->z;
-                have_goal = 1;
-            }
-        }
-        /* Priority 3: patrol waypoint across the map. */
+        /* Priority 3: patrol waypoint across the map (zero-wallhack: never
+         * peeks at unseen living enemies behind walls). */
         if (!have_goal && map && kn_map_nav_node_count(map) > 0) {
             double pdist = ctx->patrol_valid
                                ? hypot(ctx->patrol_goal[0] - self->x,
@@ -2265,14 +2974,13 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     }
 
     /* Apply critically-damped smooth camera controller (zero raw neural jitter).
-     * Use crisp combat gains when a visible enemy is in clear LOS (still gating
-     * shoot/ads strictly on `engaged` after reaction latency), and calm smooth
-     * patrol gains during exploration. */
+     * Reaction delay gates crisp combat aim slew (and trigger pull) via `engaged`,
+     * never obs[25]. Calm smooth patrol gains run during exploration or reaction delay. */
     double yaw_err_cam = wrap_pi(cam_goal_yaw - ctx->want_yaw);
     double pitch_err_cam = cam_goal_pitch - ctx->want_pitch;
     double step_yaw = 0.0;
     double step_pitch = 0.0;
-    if (has_visible_enemy) {
+    if (engaged) {
         step_yaw = kn_cam_step_axis(yaw_err_cam, &ctx->yaw_vel, &ctx->yaw_acc,
                                     KN_CAM_COMBAT_OMEGA_Y, KN_CAM_COMBAT_MAX_VEL_Y,
                                     KN_CAM_COMBAT_MAX_ACC_Y, KN_CAM_COMBAT_MAX_JERK_Y, dt);
@@ -2547,6 +3255,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                 "[kn_policy] mlp_tick n=%llu sha256=%.16s reloads=%llu "
                 "map=%d boxes=%d nav=%d vis=%d eng=%d shoot=%d ads=%d ads_blk=%s ads_on=%llu/%llu "
                 "wep=%d jump=%d crouch=%d hspd=%.1f "
+                "squad=(role=%s beh=%s focus=%d trade=%d zw=1) "
                 "mlp=(dyaw=%.3f dpitch=%.3f mz=%.2f mx=%.2f fire=%u)\n",
                 (unsigned long long)ctx->inferences, g_weights_sha256,
                 (unsigned long long)g_weights_reloads,
@@ -2556,6 +3265,10 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                 (unsigned long long)ctx->ads_on_ticks,
                 (unsigned long long)ctx->ads_ticks_total,
                 self ? (int)self->weapon : -1, jump, crouch, hspd,
+                kn_squad_role_name(ctx->last_squad_dec.role),
+                kn_squad_behaviour_name(ctx->last_squad_dec.behaviour),
+                (int)ctx->last_squad_dec.focus_sid,
+                (int)ctx->last_squad_dec.trade_target_sid,
                 (double)dec.yaw_delta, (double)dec.pitch_delta,
                 (double)dec.move_z, (double)dec.move_x, (unsigned)dec.fire);
         fflush(stderr);

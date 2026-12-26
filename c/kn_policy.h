@@ -182,4 +182,155 @@ void kn_policy_build_feature_vector(const kn_bot_features_t *f, float out[48]);
 /* Build the stateful 48-float observation for ctx at step dt_ms (for parity tests / diagnostics). */
 void kn_policy_ctx_build_obs(kn_policy_ctx_t *ctx, double dt_ms, float out[48]);
 
+/* ------------------------------------------------------------------ */
+/* Zero-Wallhack Squad Blackboard & Tactical Spine                     */
+/* Modeled on KrunkNative shared/include/bot_squad.h / bot_squad.c.    */
+/* Strictly enforces zero-wallhack: enemies with no real LOS from any  */
+/* teammate AND no recent damage/kill event NEVER enter the board or   */
+/* leak into observation / aim / navigation.                           */
+/* ------------------------------------------------------------------ */
+
+#define KN_SQUAD_MAX_CALLOUTS 16
+#define KN_SQUAD_MAX_KILLS 16
+#define KN_SQUAD_MAX_LOCKS 16
+#define KN_SQUAD_MEMORY_S 5.0
+#define KN_SQUAD_CALLOUT_FRESH_S 2.5
+#define KN_SQUAD_FOCUS_FRESH_S 1.5
+#define KN_SQUAD_TRADE_WINDOW_S 3.5
+#define KN_SQUAD_LOCK_TTL_S 2.5
+#define KN_SQUAD_OVEREXTEND_DIST 220.0
+#define KN_SQUAD_FLANK_OFFSET 70.0
+#define KN_SQUAD_LURK_RANGE 105.0
+#define KN_SQUAD_SUPPORT_DIST 85.0
+
+typedef enum kn_squad_role {
+    KN_SQUAD_ROLE_POINT = 0,
+    KN_SQUAD_ROLE_SUPPORT = 1,
+    KN_SQUAD_ROLE_FLANKER = 2,
+    KN_SQUAD_ROLE_OBJECTIVE = 3,
+    KN_SQUAD_ROLE_LURKER = 4,
+} kn_squad_role_t;
+
+typedef enum kn_squad_behaviour {
+    KN_BEH_NONE = 0,
+    KN_BEH_TRADE_ON_CONTACT = 1,
+    KN_BEH_ROTATE_ON_CALLOUT = 2,
+    KN_BEH_HOLD_ANGLE = 3,
+    KN_BEH_AVOID_OVEREXTEND = 4,
+    KN_BEH_BREAK_PUSH = 5,
+    KN_BEH_RETREAT_OUTNUMBERED = 6,
+} kn_squad_behaviour_t;
+
+typedef struct kn_squad_callout {
+    int32_t enemy_sid;   /* -1 = unused */
+    int32_t spotter_sid; /* first teammate with real LOS or damage event */
+    double pos[3];
+    double vel[3];
+    double hp;
+    double max_hp;
+    double age_s;
+    int spotter_count;
+    int visible_now;
+    int from_damage;
+} kn_squad_callout_t;
+
+typedef struct kn_squad_trade {
+    int32_t victim_sid;
+    int32_t killer_sid;
+    double killer_pos[3];
+    double age_s;
+    int traded;
+} kn_squad_trade_t;
+
+typedef struct kn_squad_angle_lock {
+    int32_t owner_sid;  /* -1 = unused */
+    int32_t target_sid; /* -1 = angle-only lock */
+    double anchor_pos[3];
+    double yaw;
+    double ttl_s;
+} kn_squad_angle_lock_t;
+
+typedef struct kn_squad_rotate_token {
+    int active;
+    int32_t holder_sid;
+    double goal_pos[3];
+    int priority; /* 0=none, 1=patrol, 2=callout, 3=objective, 4=trade */
+    double age_s;
+} kn_squad_rotate_token_t;
+
+typedef struct kn_squad_blackboard {
+    int32_t team;
+    kn_squad_callout_t callouts[KN_SQUAD_MAX_CALLOUTS];
+    int callout_count;
+    kn_squad_trade_t trades[KN_SQUAD_MAX_KILLS];
+    int trade_count;
+    kn_squad_angle_lock_t locks[KN_SQUAD_MAX_LOCKS];
+    int lock_count;
+    int32_t focus_sid; /* -1 = none */
+    kn_squad_rotate_token_t rotate;
+    int obj_active;
+    double obj_pos[3];
+    int32_t obj_holder_sid;
+    double centroid[3];
+    int alive_count;
+    int known_enemy_count;
+    int push_detected;
+} kn_squad_blackboard_t;
+
+typedef struct kn_squad_decision {
+    kn_squad_role_t role;
+    kn_squad_behaviour_t behaviour;
+    int32_t focus_sid;
+    int32_t trade_target_sid;
+    int has_rotate_goal;
+    double rotate_goal[3];
+    int hold_angle;
+    double look_at[3];
+    int should_suppress;
+    int zero_wallhack_active;
+} kn_squad_decision_t;
+
+void kn_squad_board_reset(kn_squad_blackboard_t *bb, int32_t team);
+void kn_squad_board_tick(kn_squad_blackboard_t *bb, double dt_s);
+/* Zero-wallhack gate: returns -1 and refuses insert when !has_los && !from_damage. */
+int kn_squad_board_post_callout(kn_squad_blackboard_t *bb, int32_t spotter_sid,
+                                int32_t enemy_sid, const double pos[3],
+                                const double vel[3], double hp, double max_hp,
+                                int has_los, int from_damage);
+void kn_squad_board_on_death(kn_squad_blackboard_t *bb, int32_t victim_sid,
+                             int32_t killer_sid, const double killer_pos[3],
+                             int same_team_victim);
+int kn_squad_board_try_lock_angle(kn_squad_blackboard_t *bb, int32_t owner_sid,
+                                  int32_t target_sid, const double anchor_pos[3],
+                                  double yaw);
+void kn_squad_board_release_locks_by(kn_squad_blackboard_t *bb, int32_t owner_sid);
+int kn_squad_board_is_locked_by_other(const kn_squad_blackboard_t *bb,
+                                      int32_t owner_sid, int32_t target_sid);
+int kn_squad_board_set_objective(kn_squad_blackboard_t *bb, int active,
+                                 const double obj_pos[3], int32_t holder_sid);
+const kn_squad_callout_t *kn_squad_board_find_callout(const kn_squad_blackboard_t *bb,
+                                                      int32_t enemy_sid);
+int kn_squad_board_has_fresh_callout(const kn_squad_blackboard_t *bb,
+                                     int32_t enemy_sid, double max_age_s);
+const char *kn_squad_role_name(kn_squad_role_t role);
+const char *kn_squad_behaviour_name(kn_squad_behaviour_t beh);
+
+/* Attach a shared blackboard to multiple teammate contexts (NULL reverts to owned). */
+void kn_policy_ctx_set_squad_board(kn_policy_ctx_t *ctx, kn_squad_blackboard_t *bb);
+kn_squad_blackboard_t *kn_policy_ctx_squad_board(kn_policy_ctx_t *ctx);
+void kn_policy_ctx_squad_on_death(kn_policy_ctx_t *ctx, int32_t victim_sid,
+                                  int32_t killer_sid);
+kn_squad_role_t kn_policy_ctx_last_role(const kn_policy_ctx_t *ctx);
+kn_squad_behaviour_t kn_policy_ctx_last_behaviour(const kn_policy_ctx_t *ctx);
+int32_t kn_policy_ctx_last_focus_sid(const kn_policy_ctx_t *ctx);
+int kn_policy_ctx_last_squad_decision(const kn_policy_ctx_t *ctx,
+                                      kn_squad_decision_t *out);
+
+/* Default-context wrappers for kn_krunker.c */
+void kn_policy_squad_on_death(int32_t victim_sid, int32_t killer_sid);
+int kn_policy_last_role(void);
+int kn_policy_last_behaviour(void);
+int32_t kn_policy_last_focus_sid(void);
+int kn_policy_last_squad_decision(kn_squad_decision_t *out);
+
 #endif /* KN_POLICY_H */
