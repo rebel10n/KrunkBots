@@ -16,6 +16,7 @@
  *     -o c/libhw_krunkbots.so c/libhw_krunkbots.c -lpthread
  */
 
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
 #include <ctype.h>
@@ -624,64 +625,14 @@ static int parse_meta_int(const char *meta, const char *end, const char *key, in
     return -1;
 }
 
-static void refresh_lobby_cache(KrunkbotsMod *m, double now) {
-    if (m->lobby_count > 0 && (now - m->lobby_cache_mono) < 30.0) return;
-
-    /* Pick a configured proxy URL (cycling on each refresh). */
-    const char *proxy = NULL;
-    for (int tries = 0; tries < m->slot_count; tries++) {
-        int idx = (m->lobby_proxy_cursor + tries) % m->slot_count;
-        if (m->slots[idx].proxy_url[0]) {
-            proxy = m->slots[idx].proxy_url;
-            m->lobby_proxy_cursor = (idx + 1) % m->slot_count;
-            break;
-        }
-    }
-    char cmd[512];
-    if (proxy) {
-        const char *hostport = strstr(proxy, "://");
-        hostport = hostport ? hostport + 3 : proxy;
-        snprintf(cmd, sizeof(cmd),
-                 "curl -sS --max-time 6 --socks5-hostname '%s' "
-                 "'https://matchmaker.krunker.io/game-list?hostname=krunker.io' 2>/dev/null",
-                 hostport);
-    } else {
-        snprintf(cmd, sizeof(cmd),
-                 "curl -sS --max-time 6 "
-                 "'https://matchmaker.krunker.io/game-list?hostname=krunker.io' 2>/dev/null");
-    }
-
-    FILE *fp = popen(cmd, "r");
-    if (!fp) return;
-    size_t cap = 512 * 1024;
-    char *buf = (char *)malloc(cap);
-    if (!buf) { pclose(fp); return; }
-    size_t len = 0;
-    for (;;) {
-        if (len + 4096 >= cap) {
-            size_t ncap = cap * 2;
-            if (ncap > 4 * 1024 * 1024) break;
-            char *nb = (char *)realloc(buf, ncap);
-            if (!nb) break;
-            buf = nb;
-            cap = ncap;
-        }
-        size_t n = fread(buf + len, 1, cap - len - 1, fp);
-        if (n == 0) break;
-        len += n;
-    }
-    buf[len] = '\0';
-    pclose(fp);
-
+static int parse_lobby_buffer(const char *buf, const char regions[MAX_REGIONS][32], int region_count,
+                              LobbyEntry *out_lobbies, int max_lobbies) {
     const char *p = strstr(buf, "\"games\":[");
-    if (!p) {
-        free(buf);
-        return;
-    }
+    if (!p) return 0;
     p += strlen("\"games\":[");
 
     int count = 0;
-    while (*p && count < MAX_LOBBIES) {
+    while (*p && count < max_lobbies) {
         while (*p && *p != '[' && *p != ']') p++;
         if (*p != '[') break;
         p++; /* inside ["ID","reg",players,max,{meta},...] */
@@ -728,13 +679,13 @@ static void refresh_lobby_cache(KrunkbotsMod *m, double now) {
         if (is_custom != 0 || custom_map != 0 || has_pw != 0 || is_oc != 0) continue;
         if (map_idx < 0 || map_idx > 46) continue;
         if (max_p <= 0 || max_p > 16 || players >= max_p) continue;
-        if (id_len == 0 || id_len >= sizeof(m->lobbies[0].game_id)) continue;
-        if (reg_len == 0 || reg_len >= sizeof(m->lobbies[0].region)) continue;
-        if (m->region_count > 0) {
+        if (id_len == 0 || id_len >= sizeof(out_lobbies[0].game_id)) continue;
+        if (reg_len == 0 || reg_len >= sizeof(out_lobbies[0].region)) continue;
+        if (region_count > 0) {
             int allowed = 0;
-            for (int ri = 0; ri < m->region_count; ri++) {
-                if (strlen(m->regions[ri]) == reg_len &&
-                    memcmp(m->regions[ri], reg_start, reg_len) == 0) {
+            for (int ri = 0; ri < region_count; ri++) {
+                if (strlen(regions[ri]) == reg_len &&
+                    memcmp(regions[ri], reg_start, reg_len) == 0) {
                     allowed = 1;
                     break;
                 }
@@ -742,7 +693,7 @@ static void refresh_lobby_cache(KrunkbotsMod *m, double now) {
             if (!allowed) continue;
         }
 
-        LobbyEntry *e = &m->lobbies[count++];
+        LobbyEntry *e = &out_lobbies[count++];
         memcpy(e->game_id, id_start, id_len);
         e->game_id[id_len] = '\0';
         memcpy(e->region, reg_start, reg_len);
@@ -751,13 +702,112 @@ static void refresh_lobby_cache(KrunkbotsMod *m, double now) {
         e->max_players = max_p;
         e->map_idx = map_idx;
     }
-    free(buf);
+    return count;
+}
+
+/* Called WITHOUT m->mu held: checks TTL, fetches with proxy failover, updates cache under lock. */
+static void refresh_lobby_cache(KrunkbotsMod *m, double now) {
+    char proxies[4][256];
+    int n_proxies = 0;
+    char regions[MAX_REGIONS][32];
+    int region_count = 0;
+
+    pthread_mutex_lock(&m->mu);
+    if (m->lobby_count > 0 && (now - m->lobby_cache_mono) < 30.0) {
+        pthread_mutex_unlock(&m->mu);
+        return;
+    }
+    if (m->lobby_count == 0 && m->lobby_cache_mono > 0.0 && (now - m->lobby_cache_mono) < 5.0) {
+        pthread_mutex_unlock(&m->mu);
+        return;
+    }
+    for (int tries = 0; tries < m->slot_count && n_proxies < 4; tries++) {
+        int idx = (m->lobby_proxy_cursor + tries) % m->slot_count;
+        if (!m->slots[idx].proxy_url[0]) continue;
+        int dup = 0;
+        for (int j = 0; j < n_proxies; j++) {
+            if (strcmp(proxies[j], m->slots[idx].proxy_url) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup) {
+            copy_str(proxies[n_proxies++], sizeof(proxies[0]), m->slots[idx].proxy_url);
+        }
+    }
+    if (m->slot_count > 0) {
+        m->lobby_proxy_cursor = (m->lobby_proxy_cursor + 1) % m->slot_count;
+    }
+    region_count = m->region_count;
+    memcpy(regions, m->regions, sizeof(regions));
+    pthread_mutex_unlock(&m->mu);
+
+    LobbyEntry *tmp_lobbies = (LobbyEntry *)calloc(MAX_LOBBIES, sizeof(LobbyEntry));
+    if (!tmp_lobbies) return;
+    int count = 0;
+    int attempts = (n_proxies > 0) ? n_proxies : 1;
+
+    for (int a = 0; a < attempts; a++) {
+        char cmd[512];
+        if (n_proxies > 0) {
+            const char *hostport = strstr(proxies[a], "://");
+            hostport = hostport ? hostport + 3 : proxies[a];
+            snprintf(cmd, sizeof(cmd),
+                     "curl -sS --max-time 6 --socks5-hostname '%.255s' "
+                     "'https://matchmaker.krunker.io/game-list?hostname=krunker.io' 2>/dev/null",
+                     hostport);
+        } else {
+            snprintf(cmd, sizeof(cmd),
+                     "curl -sS --max-time 6 "
+                     "'https://matchmaker.krunker.io/game-list?hostname=krunker.io' 2>/dev/null");
+        }
+
+        FILE *fp = popen(cmd, "r");
+        if (!fp) continue;
+        size_t cap = 512 * 1024;
+        char *buf = (char *)malloc(cap);
+        if (!buf) {
+            pclose(fp);
+            continue;
+        }
+        size_t len = 0;
+        for (;;) {
+            if (len + 4096 >= cap) {
+                size_t ncap = cap * 2;
+                if (ncap > 4 * 1024 * 1024) break;
+                char *nb = (char *)realloc(buf, ncap);
+                if (!nb) break;
+                buf = nb;
+                cap = ncap;
+            }
+            size_t n = fread(buf + len, 1, cap - len - 1, fp);
+            if (n == 0) break;
+            len += n;
+        }
+        buf[len] = '\0';
+        pclose(fp);
+
+        count = parse_lobby_buffer(buf, regions, region_count, tmp_lobbies, MAX_LOBBIES);
+        free(buf);
+        if (count > 0) break;
+    }
 
     if (count > 0) {
-        qsort(m->lobbies, (size_t)count, sizeof(LobbyEntry), cmp_lobby_desc);
-        m->lobby_count = count;
-        m->lobby_cache_mono = now;
+        qsort(tmp_lobbies, (size_t)count, sizeof(LobbyEntry), cmp_lobby_desc);
     }
+
+    double done_now = now_mono();
+    pthread_mutex_lock(&m->mu);
+    if (count > 0) {
+        memcpy(m->lobbies, tmp_lobbies, (size_t)count * sizeof(LobbyEntry));
+        m->lobby_count = count;
+    } else {
+        /* 5s negative cache on failure or empty list so we do not hammer matchmaker. */
+        m->lobby_count = 0;
+    }
+    m->lobby_cache_mono = done_now;
+    pthread_mutex_unlock(&m->mu);
+    free(tmp_lobbies);
 }
 
 static int lobby_in_use(const KrunkbotsMod *m, const BotSlot *self, const char *gid) {
@@ -770,9 +820,8 @@ static int lobby_in_use(const KrunkbotsMod *m, const BotSlot *self, const char *
     return 0;
 }
 
-static void assign_unique_lobby(KrunkbotsMod *m, BotSlot *s, double now) {
+static void assign_unique_lobby(KrunkbotsMod *m, BotSlot *s) {
     if (!s->public_mode || s->pinned_game[0]) return;
-    refresh_lobby_cache(m, now);
     s->assigned_game[0] = '\0';
     if (m->lobby_count <= 0) return;
 
@@ -795,7 +844,7 @@ static void assign_unique_lobby(KrunkbotsMod *m, BotSlot *s, double now) {
 static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
     if (s->pid > 0) return 0;
     int pfd[2];
-    if (pipe(pfd) != 0) return -1;
+    if (pipe2(pfd, O_CLOEXEC) != 0) return -1;
 
     char summary_path[600];
     char dur_buf[32];
@@ -805,6 +854,24 @@ static int spawn_slot(const KrunkbotsMod *m, BotSlot *s, double now) {
     snprintf(dur_buf, sizeof(dur_buf), "%.0f", m->duration_s);
     snprintf(class_buf, sizeof(class_buf), "%d", m->class_index);
     snprintf(name_buf, sizeof(name_buf), "kn_%s", s->id);
+
+    /* Clear stale summary and per-session counters before fork so failed runs never carry over. */
+    unlink(summary_path);
+    s->game_id[0] = '\0';
+    s->self_sid = -1;
+    s->peer_count = 0;
+    s->span_ms = 0;
+    s->shard_path[0] = '\0';
+    s->shard_records = 0;
+    s->shard_bytes = 0;
+    s->s2c_frames = 0;
+    s->c2s_frames = 0;
+    s->decode_errors = 0;
+    s->ping_ms = -1.0;
+    s->fps = 0.0;
+    s->saw_captcha = 0;
+    s->server_error[0] = '\0';
+    s->line_len = 0;
 
     pid_t parent_pid = getpid();
     pid_t pid = fork();
@@ -972,8 +1039,9 @@ static void *supervisor_main(void *arg) {
         int slot_map[MAX_SLOTS];
         int nfds = 0;
 
-        pthread_mutex_lock(&m->mu);
+        int need_lobby_refresh = 0;
         double now = now_mono();
+        pthread_mutex_lock(&m->mu);
         for (int i = 0; i < m->slot_count; i++) {
             BotSlot *s = &m->slots[i];
             if (s->pid > 0) {
@@ -981,8 +1049,23 @@ static void *supervisor_main(void *arg) {
                 pid_t r = waitpid(s->pid, &status, WNOHANG);
                 if (r == s->pid) reap_slot(m, s, status, now);
             }
+            if (!m->stop_flag && s->pid == 0 && s->state == BOT_BACKOFF &&
+                now >= s->next_start_mono && s->public_mode && !s->pinned_game[0]) {
+                need_lobby_refresh = 1;
+            }
+        }
+        pthread_mutex_unlock(&m->mu);
+
+        if (need_lobby_refresh && !m->stop_flag) {
+            refresh_lobby_cache(m, now);
+        }
+
+        pthread_mutex_lock(&m->mu);
+        now = now_mono();
+        for (int i = 0; i < m->slot_count; i++) {
+            BotSlot *s = &m->slots[i];
             if (!m->stop_flag && s->pid == 0 && s->state == BOT_BACKOFF && now >= s->next_start_mono) {
-                assign_unique_lobby(m, s, now);
+                assign_unique_lobby(m, s);
                 if (spawn_slot(m, s, now) != 0) {
                     s->assigned_game[0] = '\0';
                     s->next_start_mono = now + m->restart_backoff_s;
@@ -1081,7 +1164,7 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
     json_escape(m->weights, esc_weights, sizeof(esc_weights));
 
     size_t off = 0;
-    off += (size_t)snprintf(
+    int w = snprintf(
         out + off, cap - off,
         "{\"service\":\"libhw_krunkbots\",\"mode\":\"holywisp_app_module_v1\","
         "\"host_pid\":%d,\"uptime_s\":%.1f,\"configured_slots\":%d,\"active_bots\":%d,"
@@ -1095,6 +1178,7 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
         (unsigned long long)m->tot_sessions, (unsigned long long)m->tot_records,
         (unsigned long long)m->tot_bytes, recs_per_hr, bytes_per_rec,
         esc_out, esc_weights);
+    if (w > 0) off += ((size_t)w < cap - off) ? (size_t)w : (cap - off - 1);
 
     for (int i = 0; i < m->slot_count && off + 512 < cap; i++) {
         const BotSlot *s = &m->slots[i];
@@ -1110,7 +1194,7 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
             live_span = (int64_t)((now - s->start_mono) * 1000.0);
         }
 
-        off += (size_t)snprintf(
+        w = snprintf(
             out + off, cap - off,
             "%s{\"slot_id\":\"%s\",\"pid\":%d,\"state\":\"%s\",\"title\":\"%s\","
             "\"egress_ip\":\"%s\",\"proxy\":\"%s\",\"game_id\":\"%s\",\"region\":\"%s\","
@@ -1125,8 +1209,12 @@ static size_t format_status_json(KrunkbotsMod *m, char *out, size_t cap) {
             (unsigned long long)s->restarts, (unsigned long long)s->captcha_refreshes,
             (unsigned long long)s->shard_records, (unsigned long long)s->shard_bytes,
             s->ping_ms, s->fps, (unsigned long long)s->rss_kb, esc_shard);
+        if (w > 0) off += ((size_t)w < cap - off) ? (size_t)w : (cap - off - 1);
     }
-    if (off + 4 < cap) off += (size_t)snprintf(out + off, cap - off, "]}\n");
+    if (off + 4 < cap) {
+        w = snprintf(out + off, cap - off, "]}\n");
+        if (w > 0) off += ((size_t)w < cap - off) ? (size_t)w : (cap - off - 1);
+    }
     return off;
 }
 
@@ -1142,7 +1230,7 @@ static size_t format_metrics_prom(KrunkbotsMod *m, char *out, size_t cap) {
         }
     }
     size_t off = 0;
-    off += (size_t)snprintf(
+    int w = snprintf(
         out + off, cap - off,
         "hw_krunkbots_uptime_seconds %.1f\n"
         "hw_krunkbots_active_bots %d\n"
@@ -1158,9 +1246,10 @@ static size_t format_metrics_prom(KrunkbotsMod *m, char *out, size_t cap) {
         (unsigned long long)m->tot_sessions,
         (unsigned long long)m->tot_records,
         (unsigned long long)m->tot_bytes);
+    if (w > 0) off += ((size_t)w < cap - off) ? (size_t)w : (cap - off - 1);
     for (int i = 0; i < m->slot_count && off + 256 < cap; i++) {
         const BotSlot *s = &m->slots[i];
-        off += (size_t)snprintf(
+        w = snprintf(
             out + off, cap - off,
             "hw_krunkbots_slot_rss_bytes{slot=\"%s\",egress=\"%s\",state=\"%s\"} %llu\n"
             "hw_krunkbots_slot_peers{slot=\"%s\",region=\"%s\"} %d\n"
@@ -1171,6 +1260,7 @@ static size_t format_metrics_prom(KrunkbotsMod *m, char *out, size_t cap) {
             s->id, s->cur_region, s->peer_count,
             s->id, s->cur_region, s->ping_ms,
             s->id, s->cur_region, s->fps);
+        if (w > 0) off += ((size_t)w < cap - off) ? (size_t)w : (cap - off - 1);
     }
     return off;
 }

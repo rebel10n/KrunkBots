@@ -409,6 +409,32 @@ static int rl_pos_to_grid_cell(const kn_rl_env_t *env, double x, double z) {
     return iz * KN_RL_GRID_DIM + ix;
 }
 
+size_t kn_rl_env_sizeof(void) {
+    return sizeof(kn_rl_env_t);
+}
+
+size_t kn_rl_map_sizeof(void) {
+    return sizeof(kn_map_t);
+}
+
+static inline int rl_box_hits_circle_xz(const kn_map_box_t *b, double x, double z, double radius) {
+    if (b->is_cylinder) {
+        double cx = 0.5 * (b->min_x + b->max_x);
+        double cz = 0.5 * (b->min_z + b->max_z);
+        double hx = 0.5 * (b->max_x - b->min_x);
+        double hz = 0.5 * (b->max_z - b->min_z);
+        double cr = (hx < hz) ? hx : hz;
+        double dx = x - cx;
+        double dz = z - cz;
+        double tot = cr + radius;
+        return (dx * dx + dz * dz < tot * tot) ? 1 : 0;
+    }
+    return (x + radius > b->min_x && x - radius < b->max_x &&
+            z + radius > b->min_z && z - radius < b->max_z)
+               ? 1
+               : 0;
+}
+
 static int rl_point_inside_solid(const kn_rl_env_t *env, double x, double y, double z,
                                  double radius) {
     if (!env->map_loaded) return 0;
@@ -434,8 +460,7 @@ static int rl_point_inside_solid(const kn_rl_env_t *env, double x, double y, dou
                 for (int32_t k = beg; k < end; k++) {
                     const kn_map_box_t *b = &env->map.boxes[g->indices[k]];
                     if (b->max_y <= y0 || b->min_y >= y1) continue;
-                    if (x + radius > b->min_x && x - radius < b->max_x &&
-                        z + radius > b->min_z && z - radius < b->max_z) {
+                    if (rl_box_hits_circle_xz(b, x, z, radius)) {
                         return 1;
                     }
                 }
@@ -447,8 +472,7 @@ static int rl_point_inside_solid(const kn_rl_env_t *env, double x, double y, dou
     for (int i = 0; i < env->map.count; i++) {
         const kn_map_box_t *b = &env->map.boxes[i];
         if (b->max_y <= y0 || b->min_y >= y1) continue;
-        if (x + radius > b->min_x && x - radius < b->max_x &&
-            z + radius > b->min_z && z - radius < b->max_z) {
+        if (rl_box_hits_circle_xz(b, x, z, radius)) {
             return 1;
         }
     }
@@ -512,11 +536,42 @@ static void rl_init_actor(kn_rl_env_t *env, kn_rl_actor_t *a, int32_t sid, doubl
     a->strafe_timer_s = rl_rng_range(&env->rng_state, 0.4, 1.4);
 }
 
+static void rl_refresh_enemy_cache(kn_rl_env_t *env) {
+    memset(env->enemy_los_cache, 0, sizeof(env->enemy_los_cache));
+    memset(env->enemy_dist_sq_cache, 0, sizeof(env->enemy_dist_sq_cache));
+    env->enemy_cache_valid = 1;
+    if (!env->self.alive) {
+        return;
+    }
+    double self_eye[3] = {
+        env->self.x,
+        env->self.y + (env->self.crouching ? KN_RL_CROUCH_EYE_HEIGHT : KN_RL_EYE_HEIGHT),
+        env->self.z,
+    };
+    for (int i = 0; i < env->enemy_count && i < KN_RL_MAX_ENEMIES; i++) {
+        const kn_rl_actor_t *e = &env->enemies[i];
+        if (!e->alive) continue;
+        double dx = e->x - env->self.x;
+        double dz = e->z - env->self.z;
+        double d2 = dx * dx + dz * dz;
+        env->enemy_dist_sq_cache[i] = d2;
+        if (d2 <= 95.0 * 95.0) {
+            double enemy_eye[3] = {e->x, e->y + KN_RL_PLAYER_HEIGHT * 0.78, e->z};
+            int blocked = env->map_loaded ? kn_map_segment_blocked(&env->map, self_eye, enemy_eye) : 0;
+            env->enemy_los_cache[i] = blocked ? 0u : 1u;
+        }
+    }
+}
+
 static const kn_rl_actor_t *rl_pick_enemy(const kn_rl_env_t *env, int *out_has_los) {
+    if (!env->self.alive) {
+        *out_has_los = 0;
+        return NULL;
+    }
     const kn_rl_actor_t *best_vis = NULL;
-    double best_vis_d = 1e9;
+    double best_vis_d2 = 1e18;
     const kn_rl_actor_t *best_any = NULL;
-    double best_any_d = 1e9;
+    double best_any_d2 = 1e18;
 
     double self_eye[3] = {
         env->self.x,
@@ -524,23 +579,32 @@ static const kn_rl_actor_t *rl_pick_enemy(const kn_rl_env_t *env, int *out_has_l
         env->self.z,
     };
 
-    for (int i = 0; i < env->enemy_count; i++) {
+    for (int i = 0; i < env->enemy_count && i < KN_RL_MAX_ENEMIES; i++) {
         const kn_rl_actor_t *e = &env->enemies[i];
         if (!e->alive) continue;
-        double dx = e->x - env->self.x;
-        double dz = e->z - env->self.z;
-        double d = hypot(dx, dz);
-        if (d < best_any_d) {
-            best_any = e;
-            best_any_d = d;
-        }
-        if (d <= 95.0) {
-            double enemy_eye[3] = {e->x, e->y + KN_RL_PLAYER_HEIGHT * 0.78, e->z};
-            int blocked = env->map_loaded ? kn_map_segment_blocked(&env->map, self_eye, enemy_eye) : 0;
-            if (!blocked && d < best_vis_d) {
-                best_vis = e;
-                best_vis_d = d;
+        double d2;
+        int has_los;
+        if (env->enemy_cache_valid) {
+            d2 = env->enemy_dist_sq_cache[i];
+            has_los = env->enemy_los_cache[i] ? 1 : 0;
+        } else {
+            double dx = e->x - env->self.x;
+            double dz = e->z - env->self.z;
+            d2 = dx * dx + dz * dz;
+            has_los = 0;
+            if (d2 <= 95.0 * 95.0) {
+                double enemy_eye[3] = {e->x, e->y + KN_RL_PLAYER_HEIGHT * 0.78, e->z};
+                int blocked = env->map_loaded ? kn_map_segment_blocked(&env->map, self_eye, enemy_eye) : 0;
+                has_los = blocked ? 0 : 1;
             }
+        }
+        if (d2 < best_any_d2) {
+            best_any = e;
+            best_any_d2 = d2;
+        }
+        if (has_los && d2 < best_vis_d2) {
+            best_vis = e;
+            best_vis_d2 = d2;
         }
     }
     if (best_vis) {
@@ -598,6 +662,8 @@ static void rl_build_observation(kn_rl_env_t *env, float obs_out[KN_RL_OBS_DIM])
     f.weapon_class = (float)env->self.weapon;
     f.weapon_range = (float)ws->range;
 
+    rl_refresh_enemy_cache(env);
+
     int has_los = 0;
     const kn_rl_actor_t *enemy = rl_pick_enemy(env, &has_los);
     if (enemy && has_los) {
@@ -651,11 +717,13 @@ static void rl_build_observation(kn_rl_env_t *env, float obs_out[KN_RL_OBS_DIM])
         env->self.y + (env->self.crouching ? KN_RL_CROUCH_EYE_HEIGHT : KN_RL_EYE_HEIGHT),
         env->self.z,
     };
-    for (int i = 0; i < 8; i++) {
-        if (env->map_loaded) {
+    if (env->map_loaded && env->self.alive) {
+        for (int i = 0; i < 8; i++) {
             double d = kn_map_ray_distance(&env->map, orig, dirs[i], KN_RL_RAY_MAX_DIST);
             f.rays_8[i] = (float)rl_clamp(d / KN_RL_RAY_MAX_DIST, 0.0, 1.0);
-        } else {
+        }
+    } else {
+        for (int i = 0; i < 8; i++) {
             f.rays_8[i] = 1.0f;
         }
     }
@@ -1147,6 +1215,7 @@ int kn_rl_env_reset(kn_rl_env_t *env, uint64_t seed, int map_index, float obs_ou
                       rl_rng_range(&env->rng_state, -KN_RL_PI, KN_RL_PI), is_boss);
     }
 
+    env->enemy_cache_valid = 0;
     rl_build_observation(env, obs_out);
     return 0;
 }
@@ -1445,7 +1514,9 @@ int kn_rl_env_step(kn_rl_env_t *env, const float action[KN_RL_ACT_DIM],
                 if (dist > best_hit_d || dist < 1e-3) continue;
 
                 double enemy_eye[3] = {e->x, e->y + KN_RL_PLAYER_HEIGHT * 0.78, e->z};
-                if (env->map_loaded && kn_map_segment_blocked(&env->map, self_eye, enemy_eye)) {
+                if (env->enemy_cache_valid && dist <= 95.0) {
+                    if (!env->enemy_los_cache[i]) continue;
+                } else if (env->map_loaded && kn_map_segment_blocked(&env->map, self_eye, enemy_eye)) {
                     continue;
                 }
                 double yaw_to = atan2(-dx, -dz);
@@ -1607,6 +1678,7 @@ int kn_rl_env_step(kn_rl_env_t *env, const float action[KN_RL_ACT_DIM],
     }
 
     /* 6. Scripted enemies update & combat. */
+    env->enemy_cache_valid = 0;
     double enemy_goal[3];
     rl_active_goal_pos(env, enemy_goal);
     double enemy_spd_scale = (env->mode_category == KN_RL_MODE_CAT_INFECTED) ? 1.20 : 1.0;

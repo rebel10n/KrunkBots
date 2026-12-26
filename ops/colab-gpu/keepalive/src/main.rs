@@ -215,12 +215,12 @@ fn parse_metric_gb(text: &str, label: &str) -> Option<f64> {
 
 fn has_progress(prev: &ProgressSample, curr: &ProgressSample) -> bool {
     if let (Some(p), Some(c)) = (prev.disk_gb, curr.disk_gb) {
-        if (c - p).abs() >= DISK_PROGRESS_DELTA_GB {
+        if (c - p) >= DISK_PROGRESS_DELTA_GB {
             return true;
         }
     }
     if let (Some(p), Some(c)) = (prev.ram_gb, curr.ram_gb) {
-        if (c - p).abs() >= RAM_PROGRESS_DELTA_GB {
+        if (c - p) >= RAM_PROGRESS_DELTA_GB {
             return true;
         }
     }
@@ -230,7 +230,7 @@ fn has_progress(prev: &ProgressSample, curr: &ProgressSample) -> bool {
     if curr.output_len > prev.output_len {
         return true;
     }
-    if curr.output_len > 0 && curr.output_hash != prev.output_hash {
+    if curr.output_len > 0 && curr.output_len == prev.output_len && curr.output_hash != prev.output_hash {
         return true;
     }
     false
@@ -838,7 +838,7 @@ fn inspect_colab_health(port: u16, tab_id: &str, client: &mut CdpClient) -> Note
               const connTxt = conn ? collectTextDeep(conn, []).join(' | ') : '';
               const usage = queryAllDeep(document, 'colab-usage-display')[0];
               const usageTxt = usage ? collectTextDeep(usage, []).join(' | ') : '';
-              const dialogs = queryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role="dialog"], [role="alertdialog"], colab-dialog')
+              const dialogs = queryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role="dialog"], [role="alertdialog"], colab-dialog[open]')
                 .map(d => collectTextDeep(d, []).join(' | ')).join('\n');
               const cells = queryAllDeep(document, 'div.cell.code');
               let anyRunning = false;
@@ -1058,7 +1058,10 @@ fn recover_colab_session(
     }
 
     // Always reload the Drive notebook URL on recovery so stale tabs pick up the latest notebook
-    let target_url = format!("https://colab.research.google.com/drive/{}", file_id);
+    let target_url = match authuser {
+        Some(au) => format!("https://colab.research.google.com/drive/{}?authuser={}", file_id, au),
+        None => format!("https://colab.research.google.com/drive/{}", file_id),
+    };
     let _ = client.navigate(&target_url);
     thread::sleep(Duration::from_secs(5));
 
@@ -1134,7 +1137,7 @@ fn recover_colab_session(
           const cb = queryAllDeep(document, 'colab-connect-button')[0];
           if (!cb) return null;
           const txt = collectTextDeep(cb, []).join(' ').toLowerCase();
-          if (txt.includes('connected') && !txt.includes('reconnect')) return {already: true};
+          if (txt.includes('connected') && !txt.includes('disconnected') && !txt.includes('reconnect')) return {already: true};
           const btn = queryAllDeep(cb, '#connect, colab-toolbar-button, button, md-text-button, mwc-button')[0] || cb;
           const r = btn.getBoundingClientRect();
           if (r.width <= 0 || r.height <= 0) return null;
@@ -1157,7 +1160,7 @@ fn recover_colab_session(
             handle_too_many_sessions(&mut client, log_path, acct_name);
         }
         let lc = hc.connect_text.to_ascii_lowercase();
-        if lc.contains("connected") && !lc.contains("reconnect") {
+        if lc.contains("connected") && !lc.contains("disconnected") && !lc.contains("reconnect") {
             log_line(log_path, &format!("[{}] runtime connected: {}", acct_name, hc.connect_text));
             break;
         }
@@ -1225,7 +1228,7 @@ fn recover_colab_session(
             "{}\n{}",
             DEEP_HELPERS,
             r#"(() => {
-              const ds = queryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role="dialog"], [role="alertdialog"], colab-dialog');
+              const ds = queryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role="dialog"], [role="alertdialog"], colab-dialog[open]');
               const txt = ds.map(d => collectTextDeep(d, []).join(' ')).join('\n');
               if (/No backend with GPU available|Cannot connect to GPU backend/i.test(txt)) {
                 clickByText(['^Cancel$', '^Close$'], 'button, md-text-button, md-filled-button, mwc-button');
@@ -1637,7 +1640,7 @@ fn cmd_grab(port: u16, file_id: &str, authuser: Option<u32>, log_path: &str) -> 
     // Check if already connected & running so we never disturb a healthy session
     let h0 = inspect_colab_health(port, &tab_id, &mut client);
     let low0 = h0.connect_text.to_ascii_lowercase();
-    if low0.contains("connected") && !low0.contains("reconnect") && h0.any_cell_running && !h0.has_error_output {
+    if low0.contains("connected") && !low0.contains("disconnected") && !low0.contains("reconnect") && h0.any_cell_running && !h0.has_error_output {
         log_line(
             log_path,
             &format!("[grab] ALREADY_CONNECTED_HEALTHY gpu='{}' cu={:?}", h0.connected_gpu, h0.cu_available),
@@ -1706,7 +1709,7 @@ fn cmd_grab(port: u16, file_id: &str, authuser: Option<u32>, log_path: &str) -> 
             }
             let dlg = client
                 .eval_js(&format!(
-                    "{}\nqueryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], colab-dialog').map(d => collectTextDeep(d, []).join(' | ')).join(' || ')",
+                    "{}\nqueryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], colab-dialog[open]').map(d => collectTextDeep(d, []).join(' | ')).join(' || ')",
                     DEEP_HELPERS
                 ))
                 .ok()
@@ -1721,7 +1724,7 @@ fn cmd_grab(port: u16, file_id: &str, authuser: Option<u32>, log_path: &str) -> 
                 break;
             }
             let lc = hc.connect_text.to_ascii_lowercase();
-            if lc.contains("connected") && !lc.contains("reconnect") {
+            if lc.contains("connected") && !lc.contains("disconnected") && !lc.contains("reconnect") {
                 tier_result = format!("CONNECTED({})", hc.connect_text.chars().take(120).collect::<String>());
                 connected = true;
                 break;
@@ -1892,24 +1895,32 @@ fn allocate_workers(cfg: &AccountsConfig, statuses: &mut [AccountStatus]) -> u32
 }
 
 fn cmd_check(accounts_path: &str, log_path: &str, state_path: &str, timeout_secs: u64) -> i32 {
-    // Simple non-blocking lockfile so timer + manual invocations never race
+    // Non-blocking flock so timer + manual invocations never race or leave stale locks on crash.
     let lock_path = "/var/tmp/krunk-data/colab_keepalive.lock";
-    if let Ok(meta) = fs::metadata(lock_path) {
-        if let Ok(modified) = meta.modified() {
-            if modified.elapsed().unwrap_or_default() < Duration::from_secs(240) {
-                log_line(log_path, "[keepalive] lock active (<240s); skipping overlapping pass");
-                return 0;
-            }
-        }
+    if let Some(parent) = Path::new(lock_path).parent() {
+        let _ = fs::create_dir_all(parent);
     }
-    let _ = fs::write(lock_path, format!("{}\n", std::process::id()));
-    struct LockGuard<'a>(&'a str);
-    impl<'a> Drop for LockGuard<'a> {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(self.0);
+    let lock_file = match OpenOptions::new().create(true).read(true).write(true).open(lock_path) {
+        Ok(f) => f,
+        Err(e) => {
+            log_line(log_path, &format!("[keepalive] ERROR opening lock {}: {}", lock_path, e));
+            return 1;
         }
+    };
+    extern "C" {
+        fn flock(fd: std::os::raw::c_int, operation: std::os::raw::c_int) -> std::os::raw::c_int;
     }
-    let _guard = LockGuard(lock_path);
+    const LOCK_EX: std::os::raw::c_int = 2;
+    const LOCK_NB: std::os::raw::c_int = 4;
+    let locked = unsafe {
+        use std::os::unix::io::AsRawFd;
+        flock(lock_file.as_raw_fd(), LOCK_EX | LOCK_NB) == 0
+    };
+    if !locked {
+        log_line(log_path, "[keepalive] lock active (flock held); skipping overlapping pass");
+        return 0;
+    }
+    let _lock_guard = lock_file;
 
     let raw = match fs::read_to_string(accounts_path) {
         Ok(s) => s,
@@ -2021,6 +2032,7 @@ fn cmd_check(accounts_path: &str, log_path: &str, state_path: &str, timeout_secs
 
         let low_conn = h.connect_text.to_ascii_lowercase();
         let is_disconnected = low_conn.contains("reconnect")
+            || low_conn.contains("disconnected")
             || (!low_conn.contains("connected") && !low_conn.contains("ram"));
         let healthy = is_session_healthy_or_active(
             is_disconnected,
@@ -2202,7 +2214,7 @@ fn main() {
                         println!("HEALTH: gpu='{}' running={} cu={:?} connect='{}' too_many={} run_anyway={} err={}({}) last_round='{}'",
                             h.connected_gpu, h.any_cell_running, h.cu_available, h.connect_text, h.too_many_sessions, h.run_anyway_dialog, h.has_error_output, h.error_snippet, h.last_round_line);
                         if let Ok(dlgs) = client.eval_js(&format!(
-                            "{}\nqueryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], colab-dialog').map(d => collectTextDeep(d, []).join(' | '))",
+                            "{}\nqueryAllDeep(document, 'mwc-dialog[open], md-dialog[open], [role=\"dialog\"], [role=\"alertdialog\"], colab-dialog[open]').map(d => collectTextDeep(d, []).join(' | '))",
                             DEEP_HELPERS
                         )) {
                             println!("DIALOGS: {}", dlgs);

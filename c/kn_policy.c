@@ -216,7 +216,15 @@ struct kn_policy_ctx {
     /* The last tick delta in seconds, fed to the reaction gate and obs state. */
     double last_dt_s;
     uint64_t inferences;
-    uint32_t semi_fire_ticks;
+    double semi_fire_timer_s;
+    int did_jump; /* 1-frame landing jump-key release/re-press (bot_move.c) */
+
+    /* Per-tick enemy LOS cache shared by pick_enemy_hysteresis, build_obs,
+     * and kn_policy_ctx_input so each tick runs one LOS segment check. */
+    int32_t los_cache_sid;
+    int los_cache_valid;
+    int los_cache_visible;
+    double los_cache_aim_pt[3];
 
     /* Per-bot kinematics and tactical state for o[38..47]. */
     double air_time;
@@ -710,6 +718,11 @@ void kn_policy_ctx_reset_peers(kn_policy_ctx_t *ctx) {
     ctx->last_jump = 0;
     ctx->last_crouch = 0;
     ctx->last_ads = 0;
+    ctx->semi_fire_timer_s = 0.0;
+    ctx->did_jump = 0;
+    ctx->los_cache_sid = -1;
+    ctx->los_cache_valid = 0;
+    ctx->los_cache_visible = 0;
     ctx->prev_self_hp = 100.0;
     ctx->prev_self_hp_valid = 0;
     ctx->last_damaged_from[0] = ctx->last_damaged_from[1] = ctx->last_damaged_from[2] = 0.0;
@@ -817,20 +830,15 @@ static int map_horizontally_blocked(const kn_map_t *map, double x, double y, dou
     for (int i = 0; i < map->count; i++) {
         const kn_map_box_t *b = &map->boxes[i];
         if (b->max_y <= y_lo + 1e-4 || b->min_y >= y_hi - 1e-4) continue;
-        if (b->max_x <= x - r || b->min_x >= x + r) continue;
-        if (b->max_z <= z - r || b->min_z >= z + r) continue;
+        if (!kn_nav_box_overlaps_xz(b, x - r, x + r, z - r, z + r)) continue;
         return 1;
     }
     return 0;
 }
 
-void kn_policy_step_dead_reckon(double *x, double *y, double *z, double *vx, double *vy,
-                                double *vz, int *on_ground, double dt_s) {
-    if (!x || !y || !z || !vx || !vy || !vz || !on_ground) return;
-    if (!(dt_s > 0.0) || dt_s > 0.05) return;
-    const kn_map_t *map = ctx_active_map(&g_default_ctx);
-    if (!map || map->count <= 0) return;
-
+static void kn_policy_step_dead_reckon_sub(const kn_map_t *map, double *x, double *y, double *z,
+                                           double *vx, double *vy, double *vz, int *on_ground,
+                                           double dt_s) {
     const double r = 2.45;
     const double body_h = 11.0;
     const double climb_h = 3.0;
@@ -878,8 +886,7 @@ void kn_policy_step_dead_reckon(double *x, double *y, double *z, double *vx, dou
     for (int i = 0; i < map->count; i++) {
         const kn_map_box_t *b = &map->boxes[i];
         if (b->max_y > max_top + 1e-4) continue;
-        if (b->max_x <= *x - r || b->min_x >= *x + r) continue;
-        if (b->max_z <= *z - r || b->min_z >= *z + r) continue;
+        if (!kn_nav_box_overlaps_xz(b, *x - r, *x + r, *z - r, *z + r)) continue;
         if (!have_support || b->max_y > support_top) {
             support_top = b->max_y;
             have_support = 1;
@@ -917,8 +924,7 @@ void kn_policy_step_dead_reckon(double *x, double *y, double *z, double *vx, dou
             double head_next = ny + body_h;
             for (int i = 0; i < map->count; i++) {
                 const kn_map_box_t *b = &map->boxes[i];
-                if (b->max_x <= *x - r || b->min_x >= *x + r) continue;
-                if (b->max_z <= *z - r || b->min_z >= *z + r) continue;
+                if (!kn_nav_box_overlaps_xz(b, *x - r, *x + r, *z - r, *z + r)) continue;
                 if (b->min_y >= head_now - 1e-4 && b->min_y <= head_next) {
                     ny = b->min_y - body_h;
                     *vy = 0.0;
@@ -931,6 +937,23 @@ void kn_policy_step_dead_reckon(double *x, double *y, double *z, double *vx, dou
     }
 }
 
+void kn_policy_step_dead_reckon(double *x, double *y, double *z, double *vx, double *vy,
+                                double *vz, int *on_ground, double dt_s) {
+    if (!x || !y || !z || !vx || !vy || !vz || !on_ground) return;
+    if (!(dt_s > 0.0)) return;
+    const kn_map_t *map = ctx_active_map(&g_default_ctx);
+    if (!map || map->count <= 0) return;
+
+    double remaining = (dt_s > 0.4) ? 0.4 : dt_s;
+    int steps = (int)ceil(remaining / 0.05);
+    if (steps < 1) steps = 1;
+    if (steps > 8) steps = 8;
+    double sub_dt = remaining / (double)steps;
+    for (int s = 0; s < steps; s++) {
+        kn_policy_step_dead_reckon_sub(map, x, y, z, vx, vy, vz, on_ground, sub_dt);
+    }
+}
+
 /* 60Hz client-side movement prediction between authoritative server "l" packets
  * (which arrive ~once every 700-900ms at high ping). Accelerates along move_dir
  * relative to yaw using Krunker's forward vector (-sin(yaw), -cos(yaw)), applies
@@ -939,32 +962,40 @@ void kn_policy_step_client_pred(double *x, double *y, double *z, double *vx, dou
                                 double *vz, int *on_ground, double yaw, int move_dir, int jump,
                                 int crouch, double dt_s) {
     if (!x || !y || !z || !vx || !vy || !vz || !on_ground) return;
-    if (!(dt_s > 0.0) || dt_s > 0.05) return;
+    if (!(dt_s > 0.0)) return;
+
+    double remaining = (dt_s > 0.4) ? 0.4 : dt_s;
+    int steps = (int)ceil(remaining / 0.05);
+    if (steps < 1) steps = 1;
+    if (steps > 8) steps = 8;
+    double sub_dt = remaining / (double)steps;
 
     const double max_spd = crouch ? 18.0 : 35.0;
-    const double accel = (*on_ground) ? 10.0 : 3.5;
-    const double decel = (*on_ground) ? 8.5 : 0.8;
+    for (int s = 0; s < steps; s++) {
+        const double accel = (*on_ground) ? 10.0 : 3.5;
+        const double decel = (*on_ground) ? 8.5 : 0.8;
 
-    if (move_dir >= 0 && move_dir <= 7) {
-        const double ang = (double)move_dir * (3.14159265358979323846 * 0.25);
-        const double move_yaw = yaw - ang;
-        const double tx = -sin(move_yaw) * max_spd;
-        const double tz = -cos(move_yaw) * max_spd;
-        const double alpha = (accel * dt_s > 1.0) ? 1.0 : (accel * dt_s);
-        *vx += (tx - *vx) * alpha;
-        *vz += (tz - *vz) * alpha;
-    } else {
-        const double damp = (decel * dt_s > 1.0) ? 0.0 : (1.0 - decel * dt_s);
-        *vx *= damp;
-        *vz *= damp;
+        if (move_dir >= 0 && move_dir <= 7) {
+            const double ang = (double)move_dir * (3.14159265358979323846 * 0.25);
+            const double move_yaw = yaw - ang;
+            const double tx = -sin(move_yaw) * max_spd;
+            const double tz = -cos(move_yaw) * max_spd;
+            const double alpha = (accel * sub_dt > 1.0) ? 1.0 : (accel * sub_dt);
+            *vx += (tx - *vx) * alpha;
+            *vz += (tz - *vz) * alpha;
+        } else {
+            const double damp = (decel * sub_dt > 1.0) ? 0.0 : (1.0 - decel * sub_dt);
+            *vx *= damp;
+            *vz *= damp;
+        }
+
+        if (jump && *on_ground && s == 0) {
+            *vy = 62.0;
+            *on_ground = 0;
+        }
+
+        kn_policy_step_dead_reckon(x, y, z, vx, vy, vz, on_ground, sub_dt);
     }
-
-    if (jump && *on_ground) {
-        *vy = 62.0;
-        *on_ground = 0;
-    }
-
-    kn_policy_step_dead_reckon(x, y, z, vx, vy, vz, on_ground, dt_s);
 }
 int kn_policy_last_jump(void) { return kn_policy_ctx_last_jump(&g_default_ctx); }
 int kn_policy_last_crouch(void) { return kn_policy_ctx_last_crouch(&g_default_ctx); }
@@ -1057,7 +1088,7 @@ static double kn_enemy_aim_frac(const kn_policy_peer_t *p) {
 
 static float kn_weapon_range_for_id(int32_t weapon_id);
 
-static int peer_is_visible_enemy(const kn_policy_ctx_t *ctx,
+static int peer_is_visible_enemy(kn_policy_ctx_t *ctx,
                                  const kn_policy_peer_t *self,
                                  const kn_policy_peer_t *p,
                                  double max_range) {
@@ -1069,27 +1100,50 @@ static int peer_is_visible_enemy(const kn_policy_ctx_t *ctx,
     double dz = p->z - self->z;
     double d = sqrt(dx * dx + dz * dz);
     if (d > max_range) return 0;
+    if (ctx->los_cache_valid && ctx->los_cache_sid == p->sid) {
+        return ctx->los_cache_visible;
+    }
     const kn_map_t *map = ctx_active_map(ctx);
+    double aim_frac = kn_enemy_aim_frac(p);
+    double head_pt[3] = {p->x, p->y + KN_PLAYER_HEIGHT * aim_frac, p->z};
+    double chest_pt[3] = {p->x, p->y + KN_PLAYER_HEIGHT * 0.62, p->z};
+    int vis = 1;
+    double aim_pt[3] = {head_pt[0], head_pt[1], head_pt[2]};
     if (map) {
         double self_eye[3] = {
             self->x,
             self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
             self->z,
         };
-        double enemy_head[3] = {p->x, p->y + KN_PLAYER_HEIGHT * kn_enemy_aim_frac(p), p->z};
-        double enemy_chest[3] = {p->x, p->y + KN_PLAYER_HEIGHT * 0.62, p->z};
-        if (kn_map_segment_blocked(map, self_eye, enemy_head) &&
-            kn_map_segment_blocked(map, self_eye, enemy_chest)) {
-            return 0;
+        if (!kn_map_segment_blocked(map, self_eye, head_pt)) {
+            vis = 1;
+            aim_pt[0] = head_pt[0];
+            aim_pt[1] = head_pt[1];
+            aim_pt[2] = head_pt[2];
+        } else if (!kn_map_segment_blocked(map, self_eye, chest_pt)) {
+            vis = 1;
+            aim_pt[0] = chest_pt[0];
+            aim_pt[1] = chest_pt[1];
+            aim_pt[2] = chest_pt[2];
+        } else {
+            vis = 0;
         }
     }
-    return 1;
+    ctx->los_cache_sid = p->sid;
+    ctx->los_cache_valid = 1;
+    ctx->los_cache_visible = vis;
+    ctx->los_cache_aim_pt[0] = aim_pt[0];
+    ctx->los_cache_aim_pt[1] = aim_pt[1];
+    ctx->los_cache_aim_pt[2] = aim_pt[2];
+    return vis;
 }
 
-static const kn_policy_peer_t *pick_enemy(const kn_policy_ctx_t *ctx,
+static const kn_policy_peer_t *pick_enemy(kn_policy_ctx_t *ctx,
                                           const kn_policy_peer_t *self) {
     const kn_policy_peer_t *best = NULL;
     double best_d = 0.0;
+    int best_vis = 0;
+    double best_aim_pt[3] = {0.0, 0.0, 0.0};
 
     if (!self) return NULL;
     double max_range = (double)kn_weapon_range_for_id(self->weapon);
@@ -1099,11 +1153,25 @@ static const kn_policy_peer_t *pick_enemy(const kn_policy_ctx_t *ctx,
     for (int i = 0; i < ctx->peer_count; i++) {
         const kn_policy_peer_t *p = &ctx->peers[i];
         if (!peer_is_visible_enemy(ctx, self, p, max_range)) continue;
-        double d = hypot(p->x - self->x, p->z - self->z);
+        double dx = p->x - self->x;
+        double dz = p->z - self->z;
+        double d = sqrt(dx * dx + dz * dz);
         if (!best || d < best_d) {
             best = p;
             best_d = d;
+            best_vis = ctx->los_cache_visible;
+            best_aim_pt[0] = ctx->los_cache_aim_pt[0];
+            best_aim_pt[1] = ctx->los_cache_aim_pt[1];
+            best_aim_pt[2] = ctx->los_cache_aim_pt[2];
         }
+    }
+    if (best) {
+        ctx->los_cache_sid = best->sid;
+        ctx->los_cache_valid = 1;
+        ctx->los_cache_visible = best_vis;
+        ctx->los_cache_aim_pt[0] = best_aim_pt[0];
+        ctx->los_cache_aim_pt[1] = best_aim_pt[1];
+        ctx->los_cache_aim_pt[2] = best_aim_pt[2];
     }
     return best;
 }
@@ -1407,9 +1475,19 @@ static void build_obs(kn_policy_ctx_t *ctx, const kn_policy_peer_t *self,
         };
         double aim_frac = kn_enemy_aim_frac(enemy);
         double enemy_eye[3] = {enemy->x, enemy->y + KN_PLAYER_HEIGHT * aim_frac, enemy->z};
-        has_los = 1;
-        if (map) {
-            has_los = kn_map_segment_blocked(map, self_eye, enemy_eye) ? 0 : 1;
+        if (ctx->los_cache_valid && ctx->los_cache_sid == enemy->sid) {
+            has_los = ctx->los_cache_visible;
+        } else {
+            has_los = 1;
+            if (map) {
+                has_los = kn_map_segment_blocked(map, self_eye, enemy_eye) ? 0 : 1;
+            }
+            ctx->los_cache_sid = enemy->sid;
+            ctx->los_cache_valid = 1;
+            ctx->los_cache_visible = has_los;
+            ctx->los_cache_aim_pt[0] = enemy_eye[0];
+            ctx->los_cache_aim_pt[1] = enemy_eye[1];
+            ctx->los_cache_aim_pt[2] = enemy_eye[2];
         }
         if (!enemy->alive) has_los = 0;
 
@@ -1629,6 +1707,7 @@ void kn_policy_ctx_build_obs(kn_policy_ctx_t *ctx, double dt_ms, float out[48]) 
     double dt = dt_ms / 1000.0;
     if (!(dt > 0.0) || dt > 0.5) dt = 0.05;
     ctx->last_dt_s = dt;
+    ctx->los_cache_valid = 0;
     const kn_policy_peer_t *self = (ctx->self_sid >= 0) ? peer_by_sid(ctx, ctx->self_sid) : NULL;
     const kn_policy_peer_t *enemy = self ? pick_enemy_hysteresis(ctx, self, dt) : NULL;
     build_obs(ctx, self, enemy, out);
@@ -1650,6 +1729,7 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     double dt = dt_ms / 1000.0;
     if (!(dt > 0.0) || dt > 0.5) dt = 0.05;
     ctx->last_dt_s = dt;
+    ctx->los_cache_valid = 0;
 
     const kn_policy_peer_t *self = (ctx->self_sid >= 0) ? peer_by_sid(ctx, ctx->self_sid) : NULL;
     const kn_policy_peer_t *enemy = self ? pick_enemy_hysteresis(ctx, self, dt) : NULL;
@@ -1694,40 +1774,49 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
         ctx->want_valid = 1;
     }
 
-    /* Hard LOS check for combat target. */
+    /* Reuse per-tick cached enemy LOS from pick_enemy_hysteresis/build_obs. */
     int has_visible_enemy = 0;
     double target_aim_pt[3] = {0.0, 0.0, 0.0};
     if (enemy && self && enemy->alive && enemy->seen && enemy->sid != self->sid) {
-        double self_eye[3] = {
-            self->x,
-            self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
-            self->z,
-        };
         double horiz = hypot(enemy->x - self->x, enemy->z - self->z);
         double lead_t = horiz / 2200.0;
         if (lead_t > 0.08) lead_t = 0.08;
         if (lead_t < 0.0) lead_t = 0.0;
-        double aim_frac = kn_enemy_aim_frac(enemy);
-        double head_pt[3] = {
-            enemy->x + enemy->vx * lead_t,
-            enemy->y + KN_PLAYER_HEIGHT * aim_frac + enemy->vy * lead_t * 0.4,
-            enemy->z + enemy->vz * lead_t,
-        };
-        double chest_pt[3] = {
-            enemy->x + enemy->vx * lead_t,
-            enemy->y + KN_PLAYER_HEIGHT * 0.62 + enemy->vy * lead_t * 0.4,
-            enemy->z + enemy->vz * lead_t,
-        };
-        if (!map || !kn_map_segment_blocked(map, self_eye, head_pt)) {
-            has_visible_enemy = 1;
-            target_aim_pt[0] = head_pt[0];
-            target_aim_pt[1] = head_pt[1];
-            target_aim_pt[2] = head_pt[2];
-        } else if (!kn_map_segment_blocked(map, self_eye, chest_pt)) {
-            has_visible_enemy = 1;
-            target_aim_pt[0] = chest_pt[0];
-            target_aim_pt[1] = chest_pt[1];
-            target_aim_pt[2] = chest_pt[2];
+        if (ctx->los_cache_valid && ctx->los_cache_sid == enemy->sid) {
+            if (ctx->los_cache_visible) {
+                has_visible_enemy = 1;
+                target_aim_pt[0] = ctx->los_cache_aim_pt[0] + enemy->vx * lead_t;
+                target_aim_pt[1] = ctx->los_cache_aim_pt[1] + enemy->vy * lead_t * 0.4;
+                target_aim_pt[2] = ctx->los_cache_aim_pt[2] + enemy->vz * lead_t;
+            }
+        } else {
+            double self_eye[3] = {
+                self->x,
+                self->y + (self->crouching ? (double)KN_CROUCH_EYE_HEIGHT : (double)KN_EYE_HEIGHT),
+                self->z,
+            };
+            double aim_frac = kn_enemy_aim_frac(enemy);
+            double head_pt[3] = {
+                enemy->x + enemy->vx * lead_t,
+                enemy->y + KN_PLAYER_HEIGHT * aim_frac + enemy->vy * lead_t * 0.4,
+                enemy->z + enemy->vz * lead_t,
+            };
+            double chest_pt[3] = {
+                enemy->x + enemy->vx * lead_t,
+                enemy->y + KN_PLAYER_HEIGHT * 0.62 + enemy->vy * lead_t * 0.4,
+                enemy->z + enemy->vz * lead_t,
+            };
+            if (!map || !kn_map_segment_blocked(map, self_eye, head_pt)) {
+                has_visible_enemy = 1;
+                target_aim_pt[0] = head_pt[0];
+                target_aim_pt[1] = head_pt[1];
+                target_aim_pt[2] = head_pt[2];
+            } else if (!kn_map_segment_blocked(map, self_eye, chest_pt)) {
+                has_visible_enemy = 1;
+                target_aim_pt[0] = chest_pt[0];
+                target_aim_pt[1] = chest_pt[1];
+                target_aim_pt[2] = chest_pt[2];
+            }
         }
     }
 
@@ -2171,16 +2260,20 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
             shoot = 1;
         }
         /* Pulse semi-auto/bolt weapons (Sniper, Pistol, Revolver, Shotgun, Semi-Auto,
-         * Deagle, Crossbow) so holding shoot never deadlocks after the first round. */
+         * Deagle, Crossbow) using elapsed time so tick rate changes never deadlock firing. */
         if (shoot && self) {
             int w = self->weapon;
             if (w == 0 || w == 2 || w == 4 || w == 5 || w == 7 || w == 10 || w == 13) {
-                shoot = ((ctx->semi_fire_ticks++ & 3u) < 2u) ? 1 : 0;
+                shoot = (ctx->semi_fire_timer_s < 0.033) ? 1 : 0;
+                ctx->semi_fire_timer_s += dt;
+                if (ctx->semi_fire_timer_s >= 0.066) {
+                    ctx->semi_fire_timer_s = 0.0;
+                }
             } else {
-                ctx->semi_fire_ticks = 0;
+                ctx->semi_fire_timer_s = 0.0;
             }
         } else {
-            ctx->semi_fire_ticks = 0;
+            ctx->semi_fire_timer_s = 0.0;
         }
         if (!dec.reload && horiz > 12.0 && yaw_err < 0.35 &&
             (shoot || horiz > 45.0 || hspd < 15.0)) {
@@ -2219,6 +2312,20 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                 }
             }
         }
+        /* Suppress slidehop right before sharp route corners (> 30 deg, BM_CORNER_COS=0.866). */
+        if (sweep_ok && !engaged && ctx->nav_path_idx + 1 < ctx->nav_path_len) {
+            const double *cur_wp = ctx->nav_path[ctx->nav_path_idx];
+            const double *nxt_wp = ctx->nav_path[ctx->nav_path_idx + 1];
+            double dx1 = cur_wp[0] - self->x;
+            double dz1 = cur_wp[2] - self->z;
+            double dx2 = nxt_wp[0] - cur_wp[0];
+            double dz2 = nxt_wp[2] - cur_wp[2];
+            double corner_dist = sqrt(dx1 * dx1 + dz1 * dz1);
+            if (corner_dist < hspd * 0.35 + 10.0 &&
+                !kn_nav_corner_aligned(dx1, dz1, dx2, dz2)) {
+                sweep_ok = 0;
+            }
+        }
         if (sweep_ok && fwd_clear > KN_SLIDEHOP_CLEAR_DIST) {
             if (self->on_ground) {
                 /* Brief crouch right on landing to trigger slide boost, then jump. */
@@ -2230,8 +2337,11 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
                     jump = 1;
                 }
             } else {
-                /* Prime crouch while descending or well into air arc. */
-                if (self->vy < -15.0 || (ctx->air_time > 0.14 && hspd > 15.0)) {
+                /* Release crouch while rising so canSlide recovers; hold while falling
+                 * into a slide landing (matches KrunkNative bot_move.c). */
+                if (self->vy > 0.0) {
+                    crouch = 0;
+                } else if (self->vy < -15.0 || (ctx->air_time > 0.14 && hspd > 15.0)) {
                     crouch = 1;
                 } else {
                     crouch = 0;
@@ -2241,6 +2351,13 @@ int kn_policy_ctx_input(kn_policy_ctx_t *ctx, double dt_ms, double *out_pitch_mi
     } else if (engaged && self && dec.crouch && hspd > 15.0) {
         crouch = 1;
     }
+
+    /* 1-frame landing jump-key release/re-press (matches KrunkNative bot_move.c):
+     * tryJump requires the key up between jumps. */
+    if (self && self->on_ground && jump && ctx->did_jump) {
+        jump = 0;
+    }
+    ctx->did_jump = jump;
 
     /* Final hard safety invariant: never shoot or ADS without a visible enemy. */
     if (!engaged) {
@@ -2373,6 +2490,8 @@ int kn_policy_selftest(const char *weights_path) {
 
     float obs_blocked[KR_BOT_OBS_DIM];
     g_default_ctx.last_dt_s = 0.05;
+    /* Verify open-air LOS caching and reset before selftest check. */
+    g_default_ctx.los_cache_valid = 0;
     build_obs(&g_default_ctx, peer_by_sid(&g_default_ctx, 1), peer_by_sid(&g_default_ctx, 2),
               obs_blocked);
     if (obs_blocked[25] != 0.0f) {
@@ -2415,6 +2534,7 @@ int kn_policy_selftest(const char *weights_path) {
     int ticks = 0;
     for (int i = 0; i < 40; i++) {
         g_default_ctx.last_dt_s = 0.05;
+        g_default_ctx.los_cache_valid = 0;
         build_obs(&g_default_ctx, peer_by_sid(&g_default_ctx, 1), peer_by_sid(&g_default_ctx, 2),
                   obs_clear);
         ticks = i + 1;

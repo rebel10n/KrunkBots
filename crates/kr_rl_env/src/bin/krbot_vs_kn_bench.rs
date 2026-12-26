@@ -8,101 +8,12 @@
 //! Runs across official maps [0..7] inside `kn_rl_env` via FFI and prints a
 //! side-by-side table of navigation, traversal, and combat metrics.
 
-use kr_rl_env::ffi::{self, KnBotFeatures, KnRlActor, KnRlColGrid};
-use kr_rl_env::{EpisodeStats, RewardBreakdown, ACT_DIM, DEFAULT_CHAMPION_WEIGHTS, GRID_CELLS, OBS_DIM};
+use kr_rl_env::ffi;
+use kr_rl_env::{EpisodeStats, RewardBreakdown, ACT_DIM, DEFAULT_CHAMPION_WEIGHTS, OBS_DIM};
 use std::env;
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, CString};
 use std::path::Path;
 use std::time::Instant;
-
-/// Exact C-ABI mirror of `kn_map_t` in `c/kn_map_los.h` (including `nav`).
-/// Note: `kr_rl_env::ffi::KnMap` currently omits `nav`, shifting all later
-/// `KnRlEnv` fields by 8 bytes. We use this local mirror so `krbot_vs_kn_bench`
-/// reads `self_actor`, `stuck_s`, and `last_features` at exact C offsets
-/// without modifying `lib.rs`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct BenchKnMap {
-    boxes: *mut c_void,
-    count: c_int,
-    bvh: *mut c_void,
-    nav: *mut c_void,
-    name: [c_char; 512],
-}
-
-/// Exact C-ABI mirror of `kn_rl_env_t` in `c/kn_rl_env.h` (5096 bytes on x86_64).
-#[repr(C)]
-struct BenchKnRlEnv {
-    map_dir: [c_char; 512],
-    map: BenchKnMap,
-    col_grid: KnRlColGrid,
-    map_loaded: c_int,
-    loaded_map_index: c_int,
-    map_center: [f64; 3],
-    map_half_extents: [f64; 3],
-    floor_y: f64,
-
-    rng_state: u64,
-    seed: u64,
-    dt_s: f64,
-    max_steps: u32,
-    step_count: u32,
-    done: c_int,
-
-    mode_id: i32,
-    mode_category: i32,
-    team_score: i32,
-    enemy_team_score: i32,
-
-    self_actor: KnRlActor,
-    enemies: [KnRlActor; 4],
-    enemy_count: c_int,
-
-    obj_pos: [f64; 3],
-    obj_secondary_pos: [f64; 3],
-    dom_zones: [[f64; 3]; 3],
-    dom_owner: [i32; 3],
-    dom_active_idx: i32,
-    obj_radius: f64,
-    obj_capture_s: f64,
-    obj_capture_target_s: f64,
-    prev_obj_dist: f64,
-    obj_carrying_flag: i32,
-    obj_tokens_held: i32,
-    obj_contested: i32,
-    obj_bomb_planted: i32,
-    obj_mode_timer_s: f64,
-
-    air_time: f64,
-    ground_time: f64,
-    prev_on_ground: c_int,
-    bhop_chain: f32,
-    strafe_phase: f64,
-    stuck_s: f64,
-    stuck_window_s: f64,
-    stuck_anchor: [f64; 3],
-    last_damaged_from: [f64; 3],
-    has_damaged_from: c_int,
-    damage_memory_s: f64,
-    prev_goal_yaw: f64,
-    speed_accum: f64,
-
-    visited_grid: [u8; GRID_CELLS],
-    navigable_grid: [u8; GRID_CELLS],
-    navigable_cell_count: u32,
-    prev_stuck_active: i32,
-    prev_enemy_los: i32,
-    time_since_contact_s: f64,
-    prev_self_pos: [f64; 3],
-    prev_move_dir: [f64; 2],
-    aim_err_rad_accum: f64,
-    prev_aim_err_rad: f64,
-
-    reward_terms: RewardBreakdown,
-    stats: EpisodeStats,
-    last_features: KnBotFeatures,
-    last_obs: [f32; OBS_DIM],
-}
 
 const DEFAULT_MAPS: [i32; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 const DEFAULT_SEEDS: [u64; 2] = [101, 202];
@@ -189,7 +100,7 @@ fn safe_atanh(x: f64) -> f32 {
 ///   - `bot_policy.c`: smooth goal pursuit with multi-ray wall avoidance,
 ///     stuck recovery, velocity-lead aim with smooth turn saturation, ADS
 ///     sensitivity scaling, and angular LOF fire gate.
-fn krunknative_ref_action(env: &BenchKnRlEnv) -> [f32; ACT_DIM] {
+fn krunknative_ref_action(env: &ffi::KnRlEnv) -> [f32; ACT_DIM] {
     let f = &env.last_features;
     let s = &env.self_actor;
     let dt = if env.dt_s > 1e-6 { env.dt_s } else { 0.05 };
@@ -389,8 +300,8 @@ fn evaluate_controller(
         ffi::load_policy_file(path).map_err(|rc| format!("failed to load {path} (rc={rc})"))?;
     }
 
-    let mut env: Box<BenchKnRlEnv> = unsafe { Box::new(std::mem::zeroed()) };
-    let env_ptr = (&mut *env) as *mut BenchKnRlEnv as *mut ffi::KnRlEnv;
+    let mut env: Box<ffi::KnRlEnv> = unsafe { Box::new(std::mem::zeroed()) };
+    let env_ptr = (&mut *env) as *mut ffi::KnRlEnv;
     let c_dir = match &cfg.map_dir {
         Some(d) => Some(CString::new(d.as_str()).map_err(|_| "invalid --map-dir".to_string())?),
         None => None,
@@ -666,11 +577,17 @@ fn print_table(results: &[BenchResult]) {
 }
 
 fn main() {
-    debug_assert_eq!(std::mem::size_of::<BenchKnRlEnv>(), 5096);
+    let c_map_sz = unsafe { ffi::kn_rl_map_sizeof() };
+    let c_env_sz = unsafe { ffi::kn_rl_env_sizeof() };
     assert_eq!(
-        std::mem::size_of::<BenchKnRlEnv>(),
-        5096,
-        "BenchKnRlEnv size mismatch with C kn_rl_env_t"
+        std::mem::size_of::<ffi::KnMap>(),
+        c_map_sz,
+        "ffi::KnMap size mismatch with C kn_map_t"
+    );
+    assert_eq!(
+        std::mem::size_of::<ffi::KnRlEnv>(),
+        c_env_sz,
+        "ffi::KnRlEnv size mismatch with C kn_rl_env_t"
     );
     let args: Vec<String> = env::args().collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {

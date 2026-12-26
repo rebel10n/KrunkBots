@@ -480,6 +480,7 @@ pub mod ffi {
         pub boxes: *mut std::ffi::c_void,
         pub count: c_int,
         pub bvh: *mut std::ffi::c_void,
+        pub nav: *mut std::ffi::c_void,
         pub name: [c_char; 512],
     }
 
@@ -643,9 +644,15 @@ pub mod ffi {
         pub stats: EpisodeStats,
         pub last_features: KnBotFeatures,
         pub last_obs: [f32; OBS_DIM],
+
+        pub enemy_los_cache: [u8; 4],
+        pub enemy_dist_sq_cache: [f64; 4],
+        pub enemy_cache_valid: i32,
     }
 
     extern "C" {
+        pub fn kn_rl_env_sizeof() -> usize;
+        pub fn kn_rl_map_sizeof() -> usize;
         pub fn kn_rl_env_init(env: *mut KnRlEnv, map_dir: *const c_char) -> c_int;
         pub fn kn_rl_env_destroy(env: *mut KnRlEnv);
         pub fn kn_rl_env_set_mode(env: *mut KnRlEnv, mode_id: c_int) -> c_int;
@@ -2076,4 +2083,25 @@ pub fn run_champion_suite_with_modes38(
         aim_8drill_nextbot_c11_normal,
         aim_8drill_ref_c11_max,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ffi;
+
+    #[test]
+    fn ffi_struct_sizes_match_c() {
+        let c_map_sz = unsafe { ffi::kn_rl_map_sizeof() };
+        let c_env_sz = unsafe { ffi::kn_rl_env_sizeof() };
+        assert_eq!(
+            std::mem::size_of::<ffi::KnMap>(),
+            c_map_sz,
+            "ffi::KnMap size mismatch with C kn_map_t"
+        );
+        assert_eq!(
+            std::mem::size_of::<ffi::KnRlEnv>(),
+            c_env_sz,
+            "ffi::KnRlEnv size mismatch with C kn_rl_env_t"
+        );
+    }
 }

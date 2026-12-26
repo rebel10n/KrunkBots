@@ -35,6 +35,7 @@
 #define KN_NAV_SLOW_SPEED 12.0  /* horizontal units/s below which no run-up align needed */
 #define KN_NAV_LOOKAHEAD_MAX 4  /* max waypoints to string-pull ahead */
 #define KN_NAV_LOOKAHEAD_DIST 64.0
+#define KN_NAV_CORNER_COS 0.866 /* cos 30 deg: aligned route continuation (bot_move.c BM_CORNER_COS) */
 
 typedef enum {
     KN_SWEEP_CLEAR = 0,
@@ -239,6 +240,15 @@ static inline int kn_nav_aligned(double vx, double vz, double dx, double dz) {
     double spd = hypot(vx, vz);
     if (spd < KN_NAV_SLOW_SPEED) return 1;
     return (vx * dx + vz * dz) >= 0.8 * spd;
+}
+
+/* Returns 1 if turning from segment (ax, az) to (bx, bz) stays within 30 deg
+ * (dot >= KN_NAV_CORNER_COS), matching KrunkNative bot_move.c BM_CORNER_COS. */
+static inline int kn_nav_corner_aligned(double ax, double az, double bx, double bz) {
+    double la = sqrt(ax * ax + az * az);
+    double lb = sqrt(bx * bx + bz * bz);
+    if (la < 0.5 || lb < 0.5) return 1;
+    return ((ax * bx + az * bz) / (la * lb)) >= KN_NAV_CORNER_COS;
 }
 
 /*

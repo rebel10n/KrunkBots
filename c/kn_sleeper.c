@@ -233,6 +233,42 @@ static void json_escape(FILE *fp, const char *s) {
     fputc('"', fp);
 }
 
+static size_t json_escape_buf(char *dst, size_t cap, const char *s) {
+    size_t pos = 0;
+    if (cap == 0) return 0;
+    if (pos + 1 < cap) dst[pos++] = '"';
+    for (; s && *s && pos + 1 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') {
+            if (pos + 2 >= cap) break;
+            dst[pos++] = '\\';
+            dst[pos++] = (char)c;
+        } else if (c == '\n') {
+            if (pos + 2 >= cap) break;
+            dst[pos++] = '\\';
+            dst[pos++] = 'n';
+        } else if (c == '\r') {
+            if (pos + 2 >= cap) break;
+            dst[pos++] = '\\';
+            dst[pos++] = 'r';
+        } else if (c == '\t') {
+            if (pos + 2 >= cap) break;
+            dst[pos++] = '\\';
+            dst[pos++] = 't';
+        } else if (c < 0x20 || c > 0x7e) {
+            if (pos + 6 >= cap) break;
+            int n = snprintf(dst + pos, cap - pos, "\\u%04x", c);
+            if (n < 0 || (size_t)n >= cap - pos) break;
+            pos += (size_t)n;
+        } else {
+            dst[pos++] = (char)c;
+        }
+    }
+    if (pos + 1 < cap) dst[pos++] = '"';
+    dst[pos] = '\0';
+    return pos;
+}
+
 static int ensure_dir(const char *path, mode_t mode) {
     if (!path || !*path) return -1;
     char tmp[1024];
@@ -591,6 +627,19 @@ static PlayerTrack *find_player(SleeperState *st, int32_t uid) {
 static PlayerTrack *get_or_add_player(SleeperState *st, int32_t uid, double dt) {
     PlayerTrack *p = find_player(st, uid);
     if (p) return p;
+    for (int i = 0; i < st->player_count; i++) {
+        if (!st->players[i].used) {
+            p = &st->players[i];
+            memset(p, 0, sizeof(*p));
+            p->used = 1;
+            p->uid = uid;
+            p->cls = -1;
+            p->team = -1;
+            p->first_t = dt;
+            p->last_move_t = dt;
+            return p;
+        }
+    }
     if (st->player_count >= MAX_PLAYERS) return NULL;
     p = &st->players[st->player_count++];
     memset(p, 0, sizeof(*p));
@@ -641,10 +690,13 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
             snprintf(st->errors[st->error_count].msg, sizeof(st->errors[st->error_count].msg), "%s", msg);
             st->error_count++;
         }
-        if (st->shard_fp) {
-            fprintf(st->shard_fp, "{\"ev\":\"error\",\"t\":%.3f,\"msg\":", dt);
-            json_escape(st->shard_fp, msg);
-            fputs("}\n", st->shard_fp);
+        if (st->shard_fp && !st->shard_failed) {
+            char esc[384], sbuf[640];
+            json_escape_buf(esc, sizeof(esc), msg);
+            int slen = snprintf(sbuf, sizeof(sbuf), "{\"ev\":\"error\",\"t\":%.3f,\"msg\":%s}\n", dt, esc);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_SPAWN && n >= SPAWN_BASE_LEN) {
         int32_t uid = rd_i32_le(payload + 0);
@@ -682,13 +734,17 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                 st->ent_retry_at = 0.0;
             }
         }
-        if (st->shard_fp) {
-            fprintf(st->shard_fp,
-                    "{\"ev\":\"spawn\",\"t\":%.3f,\"uid\":%d,\"is_you\":%d,\"active\":%d,"
-                    "\"class\":%d,\"team\":%d,\"hp\":%.1f,\"max_hp\":%d,\"pos\":[%.2f,%.2f,%.2f],\"name\":",
-                    dt, uid, (int)is_you, (int)active, cls, team, hp, max_hp, pos[0], pos[1], pos[2]);
-            json_escape(st->shard_fp, name);
-            fputs("}\n", st->shard_fp);
+        if (st->shard_fp && !st->shard_failed) {
+            char esc[192], sbuf[512];
+            json_escape_buf(esc, sizeof(esc), name);
+            int slen = snprintf(
+                sbuf, sizeof(sbuf),
+                "{\"ev\":\"spawn\",\"t\":%.3f,\"uid\":%d,\"is_you\":%d,\"active\":%d,"
+                "\"class\":%d,\"team\":%d,\"hp\":%.1f,\"max_hp\":%d,\"pos\":[%.2f,%.2f,%.2f],\"name\":%s}\n",
+                dt, uid, (int)is_you, (int)active, cls, team, hp, max_hp, pos[0], pos[1], pos[2], esc);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_PLAYER_INFO && n >= PINFO_LEN) {
         int32_t uid = rd_i32_le(payload + 0);
@@ -705,12 +761,16 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
             p->flags = flags;
             snprintf(p->clan, sizeof(p->clan), "%s", clan);
         }
-        if (st->shard_fp) {
-            fprintf(st->shard_fp,
-                    "{\"ev\":\"player_info\",\"t\":%.3f,\"uid\":%d,\"account_id\":%d,\"level\":%d,\"flags\":%u,\"clan\":",
-                    dt, uid, acc, lvl, (unsigned)flags);
-            json_escape(st->shard_fp, clan);
-            fputs("}\n", st->shard_fp);
+        if (st->shard_fp && !st->shard_failed) {
+            char esc[128], sbuf[512];
+            json_escape_buf(esc, sizeof(esc), clan);
+            int slen = snprintf(
+                sbuf, sizeof(sbuf),
+                "{\"ev\":\"player_info\",\"t\":%.3f,\"uid\":%d,\"account_id\":%d,\"level\":%d,\"flags\":%u,\"clan\":%s}\n",
+                dt, uid, acc, lvl, (unsigned)flags, esc);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_LEAVE && n >= LEAVE_LEN) {
         int32_t uid = rd_i32_le(payload + 0);
@@ -719,9 +779,16 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
         if (p) {
             p->active = 0;
             p->has_anchor = 0;
+            if (!p->is_you) {
+                p->used = 0;
+            }
         }
-        if (st->shard_fp) {
-            fprintf(st->shard_fp, "{\"ev\":\"leave\",\"t\":%.3f,\"uid\":%d}\n", dt, uid);
+        if (st->shard_fp && !st->shard_failed) {
+            char sbuf[128];
+            int slen = snprintf(sbuf, sizeof(sbuf), "{\"ev\":\"leave\",\"t\":%.3f,\"uid\":%d}\n", dt, uid);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_STATE && n >= STATE_V1_LEN) {
         int32_t uid = rd_i32_le(payload + 0);
@@ -818,8 +885,12 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
         }
     } else if (t == PKT_HIT) {
         st->pkt_hit_events++;
-        if (st->shard_fp) {
-            fprintf(st->shard_fp, "{\"ev\":\"hit\",\"t\":%.3f,\"len\":%u}\n", dt, (unsigned)n);
+        if (st->shard_fp && !st->shard_failed) {
+            char sbuf[128];
+            int slen = snprintf(sbuf, sizeof(sbuf), "{\"ev\":\"hit\",\"t\":%.3f,\"len\":%u}\n", dt, (unsigned)n);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_HEALTH && n >= HEALTH_LEN) {
         int32_t uid = rd_i32_le(payload + 0);
@@ -847,11 +918,16 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                         st->probe_first_hit_s = dt;
                     }
                 }
-                if (st->shard_fp) {
-                    fprintf(st->shard_fp,
-                            "{\"ev\":\"health_dmg\",\"t\":%.3f,\"victim\":%d,\"hp\":%.1f,\"dmg\":%.1f,"
-                            "\"has_src\":%d,\"sx\":%.1f,\"sz\":%.1f}\n",
-                            dt, uid, hp, dmg, (int)has_src, sx, sz);
+                if (st->shard_fp && !st->shard_failed) {
+                    char sbuf[256];
+                    int slen = snprintf(
+                        sbuf, sizeof(sbuf),
+                        "{\"ev\":\"health_dmg\",\"t\":%.3f,\"victim\":%d,\"hp\":%.1f,\"dmg\":%.1f,"
+                        "\"has_src\":%d,\"sx\":%.1f,\"sz\":%.1f}\n",
+                        dt, uid, hp, dmg, (int)has_src, sx, sz);
+                    if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                        (void)shard_write_line(st, sbuf, (size_t)slen);
+                    }
                 }
             }
         }
@@ -875,10 +951,15 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                 if (wep >= 0 && wep < MAX_WEPS) st->shots_by_wep[wep]++;
             }
         }
-        if (st->shard_fp && first) {
-            fprintf(st->shard_fp,
-                    "{\"ev\":\"shot\",\"t\":%.3f,\"uid\":%d,\"wep\":%d,\"hit\":[%.1f,%.1f,%.1f]}\n",
-                    dt, uid, wep, hx, hy, hz);
+        if (st->shard_fp && !st->shard_failed && first) {
+            char sbuf[256];
+            int slen = snprintf(
+                sbuf, sizeof(sbuf),
+                "{\"ev\":\"shot\",\"t\":%.3f,\"uid\":%d,\"wep\":%d,\"hit\":[%.1f,%.1f,%.1f]}\n",
+                dt, uid, wep, hx, hy, hz);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_PROJECTILE) {
         st->projectiles++;
@@ -911,11 +992,16 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
                 st->probe_first_kill_s = dt;
             }
         }
-        if (st->shard_fp) {
-            fprintf(st->shard_fp,
-                    "{\"ev\":\"kill\",\"t\":%.3f,\"victim\":%d,\"killer\":%d,\"wep\":%d,"
-                    "\"hs\":%d,\"wb\":%d,\"fists\":%d,\"tk\":%d}\n",
-                    dt, vic, kil, wep, (int)hs, (int)wb, (int)fists, is_tk);
+        if (st->shard_fp && !st->shard_failed) {
+            char sbuf[256];
+            int slen = snprintf(
+                sbuf, sizeof(sbuf),
+                "{\"ev\":\"kill\",\"t\":%.3f,\"victim\":%d,\"killer\":%d,\"wep\":%d,"
+                "\"hs\":%d,\"wb\":%d,\"fists\":%d,\"tk\":%d}\n",
+                dt, vic, kil, wep, (int)hs, (int)wb, (int)fists, is_tk);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
         }
     } else if (t == PKT_TIMER && n >= TIMER_LEN) {
         st->has_timer = 1;
@@ -923,7 +1009,13 @@ static void on_kn_packet(SleeperState *st, uint8_t t, const uint8_t *payload, ui
         st->timer_is_end = payload[4];
     } else if (t == PKT_END) {
         st->end_events++;
-        if (st->shard_fp) fprintf(st->shard_fp, "{\"ev\":\"end\",\"t\":%.3f}\n", dt);
+        if (st->shard_fp && !st->shard_failed) {
+            char sbuf[128];
+            int slen = snprintf(sbuf, sizeof(sbuf), "{\"ev\":\"end\",\"t\":%.3f}\n", dt);
+            if (slen > 0 && (size_t)slen < sizeof(sbuf)) {
+                (void)shard_write_line(st, sbuf, (size_t)slen);
+            }
+        }
     }
 }
 

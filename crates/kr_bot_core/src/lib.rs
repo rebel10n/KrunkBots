@@ -9,8 +9,8 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub const KRBOT_MAGIC: [u8; 8] = *b"KRBOT1\0\0";
 pub const KRBOT_HEADER_BYTES: usize = 24;
@@ -79,21 +79,43 @@ impl Default for KrBotDecision {
 
 #[derive(Clone)]
 struct PolicyWeights {
-    w1: Box<[f32; W1_LEN]>,
+    /* Packed in [in_dim][OUT_BLK] order for contiguous 8-wide SIMD-friendly
+     * vertical dot products while preserving exact left-to-right non-FMA
+     * IEEE-754 summation per output neuron. */
+    w1_p: Box<[f32; W1_LEN]>,
     b1: [f32; H1_DIM],
-    w2: Box<[f32; W2_LEN]>,
+    w2_p: Box<[f32; W2_LEN]>,
     b2: [f32; H2_DIM],
-    w3: Box<[f32; W3_LEN]>,
-    b3: [f32; ACT_DIM],
+    w3_p: Box<[f32; H2_DIM * 16]>, /* 14 outputs padded to 16 (2 x 8) */
+    b3: [f32; 16],
+}
+
+fn pack_weights<const IN: usize, const OUT: usize, const OUT_PAD: usize>(
+    w: &[f32],
+    dst: &mut [f32],
+) {
+    let mut o_base = 0;
+    while o_base < OUT_PAD {
+        let block_off = o_base * IN;
+        for i in 0..IN {
+            let dst_off = block_off + i * 8;
+            for k in 0..8 {
+                let o = o_base + k;
+                dst[dst_off + k] = if o < OUT { w[o * IN + i] } else { 0.0 };
+            }
+        }
+        o_base += 8;
+    }
 }
 
 struct CoreState {
     profile_id: u32,
     features: [f32; OBS_DIM],
-    weights: Option<PolicyWeights>,
 }
 
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<Option<CoreState>> = Mutex::new(None);
+static WEIGHTS: RwLock<Option<Arc<PolicyWeights>>> = RwLock::new(None);
 
 #[inline]
 fn safe_tanh(x: f32) -> f32 {
@@ -182,21 +204,30 @@ fn parse_krbot_bytes(bytes: &[u8]) -> Result<PolicyWeights, c_int> {
     let mut w2 = Box::new([0.0f32; W2_LEN]);
     let mut b2 = [0.0f32; H2_DIM];
     let mut w3 = Box::new([0.0f32; W3_LEN]);
-    let mut b3 = [0.0f32; ACT_DIM];
+    let mut b3_raw = [0.0f32; ACT_DIM];
 
     read_into(&mut w1[..])?;
     read_into(&mut b1[..])?;
     read_into(&mut w2[..])?;
     read_into(&mut b2[..])?;
     read_into(&mut w3[..])?;
-    read_into(&mut b3[..])?;
+    read_into(&mut b3_raw[..])?;
+
+    let mut w1_p = Box::new([0.0f32; W1_LEN]);
+    let mut w2_p = Box::new([0.0f32; W2_LEN]);
+    let mut w3_p = Box::new([0.0f32; H2_DIM * 16]);
+    let mut b3 = [0.0f32; 16];
+    pack_weights::<OBS_DIM, H1_DIM, H1_DIM>(&w1[..], &mut w1_p[..]);
+    pack_weights::<H1_DIM, H2_DIM, H2_DIM>(&w2[..], &mut w2_p[..]);
+    pack_weights::<H2_DIM, ACT_DIM, 16>(&w3[..], &mut w3_p[..]);
+    b3[..ACT_DIM].copy_from_slice(&b3_raw);
 
     Ok(PolicyWeights {
-        w1,
+        w1_p,
         b1,
-        w2,
+        w2_p,
         b2,
-        w3,
+        w3_p,
         b3,
     })
 }
@@ -211,38 +242,123 @@ fn load_krbot_file(path: &Path) -> Result<PolicyWeights, c_int> {
     parse_krbot_bytes(&buf)
 }
 
-#[inline]
-fn dense_forward(
-    in_dim: usize,
-    out_dim: usize,
-    w: &[f32],
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+unsafe fn dense_forward_packed8_avx2<const IN: usize, const OUT_PAD: usize, const RELU: bool>(
+    w_p: &[f32],
     b: &[f32],
-    relu: bool,
-    input: &[f32],
+    input: &[f32; IN],
     output: &mut [f32],
 ) {
-    for o in 0..out_dim {
-        let row = &w[o * in_dim..(o + 1) * in_dim];
-        let mut acc = b[o];
-        for i in 0..in_dim {
-            acc += row[i] * input[i];
+    #[cfg(target_arch = "x86")]
+    use std::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use std::arch::x86_64::*;
+
+    let zero = _mm256_setzero_ps();
+    let mut o_base = 0;
+    while o_base < OUT_PAD {
+        let mut acc = _mm256_loadu_ps(b.as_ptr().add(o_base));
+        let block_ptr = w_p.as_ptr().add(o_base * IN);
+        for i in 0..IN {
+            let x = _mm256_set1_ps(input[i]);
+            let w = _mm256_loadu_ps(block_ptr.add(i * 8));
+            acc = _mm256_add_ps(acc, _mm256_mul_ps(w, x));
         }
-        output[o] = if relu && acc <= 0.0 { 0.0 } else { acc };
+        if RELU {
+            acc = _mm256_max_ps(acc, zero);
+        }
+        _mm256_storeu_ps(output.as_mut_ptr().add(o_base), acc);
+        o_base += 8;
     }
 }
 
+#[inline]
+fn dense_forward_packed8_scalar<const IN: usize, const OUT_PAD: usize, const RELU: bool>(
+    w_p: &[f32],
+    b: &[f32],
+    input: &[f32; IN],
+    output: &mut [f32],
+) {
+    let mut o_base = 0;
+    while o_base < OUT_PAD {
+        let mut acc = [
+            b[o_base],
+            b[o_base + 1],
+            b[o_base + 2],
+            b[o_base + 3],
+            b[o_base + 4],
+            b[o_base + 5],
+            b[o_base + 6],
+            b[o_base + 7],
+        ];
+        let block = &w_p[o_base * IN..(o_base + 8) * IN];
+        for i in 0..IN {
+            let x = input[i];
+            let base = i * 8;
+            let row = &block[base..base + 8];
+            acc[0] = acc[0] + row[0] * x;
+            acc[1] = acc[1] + row[1] * x;
+            acc[2] = acc[2] + row[2] * x;
+            acc[3] = acc[3] + row[3] * x;
+            acc[4] = acc[4] + row[4] * x;
+            acc[5] = acc[5] + row[5] * x;
+            acc[6] = acc[6] + row[6] * x;
+            acc[7] = acc[7] + row[7] * x;
+        }
+        for k in 0..8 {
+            let v = acc[k];
+            output[o_base + k] = if RELU && v <= 0.0 { 0.0 } else { v };
+        }
+        o_base += 8;
+    }
+}
+
+#[inline]
+fn dense_forward_packed8<const IN: usize, const OUT_PAD: usize, const RELU: bool>(
+    w_p: &[f32],
+    b: &[f32],
+    input: &[f32; IN],
+    output: &mut [f32],
+) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime check confirms AVX2 support; pointers stay within slice bounds.
+            unsafe {
+                dense_forward_packed8_avx2::<IN, OUT_PAD, RELU>(w_p, b, input, output);
+            }
+            return;
+        }
+    }
+    dense_forward_packed8_scalar::<IN, OUT_PAD, RELU>(w_p, b, input, output);
+}
+
+#[inline]
 fn forward(weights: &PolicyWeights, obs: &[f32; OBS_DIM]) -> [f32; ACT_DIM] {
     let mut h1 = [0.0f32; H1_DIM];
     let mut h2 = [0.0f32; H2_DIM];
+    let mut out_pad = [0.0f32; 16];
+    dense_forward_packed8::<OBS_DIM, H1_DIM, true>(&weights.w1_p[..], &weights.b1, obs, &mut h1);
+    dense_forward_packed8::<H1_DIM, H2_DIM, true>(&weights.w2_p[..], &weights.b2, &h1, &mut h2);
+    dense_forward_packed8::<H2_DIM, 16, false>(&weights.w3_p[..], &weights.b3, &h2, &mut out_pad);
     let mut out = [0.0f32; ACT_DIM];
-    dense_forward(OBS_DIM, H1_DIM, &weights.w1[..], &weights.b1[..], true, obs, &mut h1);
-    dense_forward(H1_DIM, H2_DIM, &weights.w2[..], &weights.b2[..], true, &h1, &mut h2);
-    dense_forward(H2_DIM, ACT_DIM, &weights.w3[..], &weights.b3[..], false, &h2, &mut out);
+    out.copy_from_slice(&out_pad[..ACT_DIM]);
     out
 }
 
 fn lock_state() -> std::sync::MutexGuard<'static, Option<CoreState>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn clone_weights() -> Option<Arc<PolicyWeights>> {
+    let guard = WEIGHTS.read().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().map(Arc::clone)
+}
+
+fn set_weights(weights: Option<Arc<PolicyWeights>>) {
+    let mut guard = WEIGHTS.write().unwrap_or_else(|e| e.into_inner());
+    *guard = weights;
 }
 
 /// Returns a static NUL-terminated version string.
@@ -258,8 +374,9 @@ pub extern "C" fn kr_bot_core_init() -> c_int {
     *guard = Some(CoreState {
         profile_id: KR_BOT_PROFILE_UNKNOWN,
         features: [0.0; OBS_DIM],
-        weights: None,
     });
+    set_weights(None);
+    INITIALIZED.store(true, Ordering::Release);
     INFERENCE_COUNT.store(0, Ordering::Relaxed);
     KR_BOT_OK
 }
@@ -267,6 +384,8 @@ pub extern "C" fn kr_bot_core_init() -> c_int {
 /// Shut down the bot core and release loaded weights.
 #[no_mangle]
 pub extern "C" fn kr_bot_core_shutdown() {
+    INITIALIZED.store(false, Ordering::Release);
+    set_weights(None);
     let mut guard = lock_state();
     *guard = None;
 }
@@ -305,11 +424,10 @@ pub unsafe extern "C" fn kr_bot_core_load_krbot_file(path: *const c_char) -> c_i
         Ok(w) => w,
         Err(code) => return code,
     };
-    let mut guard = lock_state();
-    let Some(state) = guard.as_mut() else {
+    if !INITIALIZED.load(Ordering::Acquire) {
         return KR_BOT_ERR_NOT_INIT;
-    };
-    state.weights = Some(weights);
+    }
+    set_weights(Some(Arc::new(weights)));
     KR_BOT_OK
 }
 
@@ -324,11 +442,10 @@ pub unsafe extern "C" fn kr_bot_core_load_krbot_bytes(data: *const u8, len: usiz
         Ok(w) => w,
         Err(code) => return code,
     };
-    let mut guard = lock_state();
-    let Some(state) = guard.as_mut() else {
+    if !INITIALIZED.load(Ordering::Acquire) {
         return KR_BOT_ERR_NOT_INIT;
-    };
-    state.weights = Some(weights);
+    }
+    set_weights(Some(Arc::new(weights)));
     KR_BOT_OK
 }
 
@@ -361,15 +478,18 @@ pub unsafe extern "C" fn kr_bot_core_infer(
     if out_decision.is_null() {
         return KR_BOT_ERR_NULL;
     }
-    let mut guard = lock_state();
-    let Some(state) = guard.as_mut() else {
+    if !INITIALIZED.load(Ordering::Acquire) {
         return KR_BOT_ERR_NOT_INIT;
-    };
-    let Some(weights) = state.weights.as_ref() else {
+    }
+    let Some(weights) = clone_weights() else {
         return KR_BOT_ERR_NO_WEIGHTS;
     };
 
     let obs = if features.is_null() && len == 0 {
+        let guard = lock_state();
+        let Some(state) = guard.as_ref() else {
+            return KR_BOT_ERR_NOT_INIT;
+        };
         state.features
     } else {
         if features.is_null() || len != OBS_DIM {
@@ -378,17 +498,22 @@ pub unsafe extern "C" fn kr_bot_core_infer(
         let src = slice::from_raw_parts(features, OBS_DIM);
         let mut buf = [0.0f32; OBS_DIM];
         buf.copy_from_slice(src);
+        let mut guard = lock_state();
+        let Some(state) = guard.as_mut() else {
+            return KR_BOT_ERR_NOT_INIT;
+        };
         state.features = buf;
         buf
     };
 
-    let raw = forward(weights, &obs);
+    let raw = forward(&weights, &obs);
     INFERENCE_COUNT.fetch_add(1, Ordering::Relaxed);
     *out_decision = decode_action(raw);
     KR_BOT_OK
 }
 
 /// Run policy inference and write the 14 raw MLP output logits to `out_raw`.
+/// Skips `decode_action()` and runs `forward()` on an immutable `Arc<PolicyWeights>`.
 #[no_mangle]
 pub unsafe extern "C" fn kr_bot_core_infer_raw(
     features: *const f32,
@@ -402,13 +527,33 @@ pub unsafe extern "C" fn kr_bot_core_infer_raw(
     if out_len != ACT_DIM {
         return KR_BOT_ERR_INVALID_ARG;
     }
-    let mut decision = KrBotDecision::default();
-    let rc = kr_bot_core_infer(features, len, &mut decision as *mut KrBotDecision);
-    if rc != KR_BOT_OK {
-        return rc;
+    if !INITIALIZED.load(Ordering::Acquire) {
+        return KR_BOT_ERR_NOT_INIT;
     }
+    let Some(weights) = clone_weights() else {
+        return KR_BOT_ERR_NO_WEIGHTS;
+    };
+
+    let obs = if features.is_null() && len == 0 {
+        let guard = lock_state();
+        let Some(state) = guard.as_ref() else {
+            return KR_BOT_ERR_NOT_INIT;
+        };
+        state.features
+    } else {
+        if features.is_null() || len != OBS_DIM {
+            return KR_BOT_ERR_INVALID_ARG;
+        }
+        let src = slice::from_raw_parts(features, OBS_DIM);
+        let mut buf = [0.0f32; OBS_DIM];
+        buf.copy_from_slice(src);
+        buf
+    };
+
+    let raw = forward(&weights, &obs);
+    INFERENCE_COUNT.fetch_add(1, Ordering::Relaxed);
     let dst = slice::from_raw_parts_mut(out_raw, ACT_DIM);
-    dst.copy_from_slice(&decision.raw);
+    dst.copy_from_slice(&raw);
     KR_BOT_OK
 }
 
@@ -522,5 +667,72 @@ mod tests {
 
         kr_bot_core_shutdown();
         assert_eq!(kr_bot_core_get_profile(), KR_BOT_PROFILE_UNKNOWN);
+    }
+
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[test]
+    fn test_dense_forward_avx2_matches_scalar() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let weights = load_krbot_file(Path::new(RUN11_KRBOT)).expect("load run11");
+        let mut obs = [0.0f32; OBS_DIM];
+        for (i, slot) in obs.iter_mut().enumerate() {
+            *slot = ((i as f32) * 0.23).cos() * 0.7;
+        }
+
+        let mut h1_s = [0.0f32; H1_DIM];
+        let mut h1_a = [0.0f32; H1_DIM];
+        dense_forward_packed8_scalar::<OBS_DIM, H1_DIM, true>(
+            &weights.w1_p[..],
+            &weights.b1,
+            &obs,
+            &mut h1_s,
+        );
+        unsafe {
+            dense_forward_packed8_avx2::<OBS_DIM, H1_DIM, true>(
+                &weights.w1_p[..],
+                &weights.b1,
+                &obs,
+                &mut h1_a,
+            );
+        }
+        assert_eq!(h1_s, h1_a);
+
+        let mut h2_s = [0.0f32; H2_DIM];
+        let mut h2_a = [0.0f32; H2_DIM];
+        dense_forward_packed8_scalar::<H1_DIM, H2_DIM, true>(
+            &weights.w2_p[..],
+            &weights.b2,
+            &h1_s,
+            &mut h2_s,
+        );
+        unsafe {
+            dense_forward_packed8_avx2::<H1_DIM, H2_DIM, true>(
+                &weights.w2_p[..],
+                &weights.b2,
+                &h1_a,
+                &mut h2_a,
+            );
+        }
+        assert_eq!(h2_s, h2_a);
+
+        let mut o_s = [0.0f32; 16];
+        let mut o_a = [0.0f32; 16];
+        dense_forward_packed8_scalar::<H2_DIM, 16, false>(
+            &weights.w3_p[..],
+            &weights.b3,
+            &h2_s,
+            &mut o_s,
+        );
+        unsafe {
+            dense_forward_packed8_avx2::<H2_DIM, 16, false>(
+                &weights.w3_p[..],
+                &weights.b3,
+                &h2_a,
+                &mut o_a,
+            );
+        }
+        assert_eq!(o_s, o_a);
     }
 }

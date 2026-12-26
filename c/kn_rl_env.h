@@ -242,7 +242,16 @@ typedef struct kn_rl_env {
     kn_rl_episode_stats_t stats;
     kn_bot_features_t last_features;
     float last_obs[KN_RL_OBS_DIM];
+
+    /* Per-tick cached enemy LOS and horizontal squared distance. */
+    uint8_t enemy_los_cache[KN_RL_MAX_ENEMIES];
+    double enemy_dist_sq_cache[KN_RL_MAX_ENEMIES];
+    int32_t enemy_cache_valid;
 } kn_rl_env_t;
+
+/* Return C struct sizes for FFI layout assertions. */
+size_t kn_rl_env_sizeof(void);
+size_t kn_rl_map_sizeof(void);
 
 /* Initialize environment resources. map_dir may be NULL for the default official maps dir. */
 int kn_rl_env_init(kn_rl_env_t *env, const char *map_dir);

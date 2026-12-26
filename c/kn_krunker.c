@@ -457,16 +457,19 @@ typedef struct {
 } MpRd;
 
 static int mp_rd_bytes(MpRd *r, size_t n, const uint8_t **out) {
-    if (r->pos + n > r->len) return -1;
+    if (n > r->len - r->pos) return -1;
     *out = r->data + r->pos;
     r->pos += n;
     return 0;
 }
 
-static uint64_t mp_read_be_n(MpRd *r, int nbytes) {
+static uint64_t mp_read_be_n(MpTree *t, MpRd *r, int nbytes) {
     const uint8_t *p;
     uint64_t v = 0;
-    if (mp_rd_bytes(r, (size_t)nbytes, &p) != 0) return 0;
+    if (mp_rd_bytes(r, (size_t)nbytes, &p) != 0) {
+        t->err = 1;
+        return 0;
+    }
     for (int i = 0; i < nbytes; i++) v = (v << 8) | p[i];
     return v;
 }
@@ -562,10 +565,10 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
         case 0xc4:
         case 0xc5:
         case 0xc6: {
-            size_t bl = (tag == 0xc4) ? (size_t)mp_read_be_n(r, 1)
-                                      : (tag == 0xc5) ? (size_t)mp_read_be_n(r, 2)
-                                                      : (size_t)mp_read_be_n(r, 4);
-            if (mp_rd_bytes(r, bl, &p) != 0) {
+            size_t bl = (tag == 0xc4) ? (size_t)mp_read_be_n(t, r, 1)
+                                      : (tag == 0xc5) ? (size_t)mp_read_be_n(t, r, 2)
+                                                      : (size_t)mp_read_be_n(t, r, 4);
+            if (t->err || mp_rd_bytes(r, bl, &p) != 0) {
                 t->err = 1;
                 return idx;
             }
@@ -575,7 +578,8 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
             return idx;
         }
         case 0xca: {
-            uint32_t bits = (uint32_t)mp_read_be_n(r, 4);
+            uint32_t bits = (uint32_t)mp_read_be_n(t, r, 4);
+            if (t->err) return idx;
             float f;
             memcpy(&f, &bits, 4);
             t->nodes[idx].kind = MPV_F64;
@@ -583,7 +587,8 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
             return idx;
         }
         case 0xcb: {
-            uint64_t bits = mp_read_be_n(r, 8);
+            uint64_t bits = mp_read_be_n(t, r, 8);
+            if (t->err) return idx;
             double f;
             memcpy(&f, &bits, 8);
             t->nodes[idx].kind = MPV_F64;
@@ -592,43 +597,43 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
         }
         case 0xcc:
             t->nodes[idx].kind = MPV_UINT;
-            t->nodes[idx].v.u = mp_read_be_n(r, 1);
+            t->nodes[idx].v.u = mp_read_be_n(t, r, 1);
             return idx;
         case 0xcd:
             t->nodes[idx].kind = MPV_UINT;
-            t->nodes[idx].v.u = mp_read_be_n(r, 2);
+            t->nodes[idx].v.u = mp_read_be_n(t, r, 2);
             return idx;
         case 0xce:
             t->nodes[idx].kind = MPV_UINT;
-            t->nodes[idx].v.u = mp_read_be_n(r, 4);
+            t->nodes[idx].v.u = mp_read_be_n(t, r, 4);
             return idx;
         case 0xcf:
             t->nodes[idx].kind = MPV_UINT;
-            t->nodes[idx].v.u = mp_read_be_n(r, 8);
+            t->nodes[idx].v.u = mp_read_be_n(t, r, 8);
             return idx;
         case 0xd0:
             t->nodes[idx].kind = MPV_INT;
-            t->nodes[idx].v.i = (int8_t)(uint8_t)mp_read_be_n(r, 1);
+            t->nodes[idx].v.i = (int8_t)(uint8_t)mp_read_be_n(t, r, 1);
             return idx;
         case 0xd1:
             t->nodes[idx].kind = MPV_INT;
-            t->nodes[idx].v.i = (int16_t)(uint16_t)mp_read_be_n(r, 2);
+            t->nodes[idx].v.i = (int16_t)(uint16_t)mp_read_be_n(t, r, 2);
             return idx;
         case 0xd2:
             t->nodes[idx].kind = MPV_INT;
-            t->nodes[idx].v.i = (int32_t)(uint32_t)mp_read_be_n(r, 4);
+            t->nodes[idx].v.i = (int32_t)(uint32_t)mp_read_be_n(t, r, 4);
             return idx;
         case 0xd3:
             t->nodes[idx].kind = MPV_INT;
-            t->nodes[idx].v.i = (int64_t)mp_read_be_n(r, 8);
+            t->nodes[idx].v.i = (int64_t)mp_read_be_n(t, r, 8);
             return idx;
         case 0xd9:
         case 0xda:
         case 0xdb: {
-            size_t sl = (tag == 0xd9) ? (size_t)mp_read_be_n(r, 1)
-                                      : (tag == 0xda) ? (size_t)mp_read_be_n(r, 2)
-                                                      : (size_t)mp_read_be_n(r, 4);
-            if (mp_rd_bytes(r, sl, &p) != 0) {
+            size_t sl = (tag == 0xd9) ? (size_t)mp_read_be_n(t, r, 1)
+                                      : (tag == 0xda) ? (size_t)mp_read_be_n(t, r, 2)
+                                                      : (size_t)mp_read_be_n(t, r, 4);
+            if (t->err || mp_rd_bytes(r, sl, &p) != 0) {
                 t->err = 1;
                 return idx;
             }
@@ -639,19 +644,23 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
         }
         case 0xdc:
             t->nodes[idx].kind = MPV_ARRAY;
-            t->nodes[idx].count = (size_t)mp_read_be_n(r, 2);
+            t->nodes[idx].count = (size_t)mp_read_be_n(t, r, 2);
+            if (t->err) return idx;
             goto read_children;
         case 0xdd:
             t->nodes[idx].kind = MPV_ARRAY;
-            t->nodes[idx].count = (size_t)mp_read_be_n(r, 4);
+            t->nodes[idx].count = (size_t)mp_read_be_n(t, r, 4);
+            if (t->err) return idx;
             goto read_children;
         case 0xde:
             t->nodes[idx].kind = MPV_MAP;
-            t->nodes[idx].count = (size_t)mp_read_be_n(r, 2);
+            t->nodes[idx].count = (size_t)mp_read_be_n(t, r, 2);
+            if (t->err) return idx;
             goto read_children;
         case 0xdf:
             t->nodes[idx].kind = MPV_MAP;
-            t->nodes[idx].count = (size_t)mp_read_be_n(r, 4);
+            t->nodes[idx].count = (size_t)mp_read_be_n(t, r, 4);
+            if (t->err) return idx;
             goto read_children;
         default:
             t->err = 1;
@@ -660,8 +669,16 @@ static size_t mp_tree_read(MpTree *t, MpRd *r, int depth) {
 
 read_children:
     {
+        if (t->nodes[idx].kind == MPV_MAP && t->nodes[idx].count > SIZE_MAX / 2) {
+            t->err = 1;
+            return idx;
+        }
         size_t kids = (t->nodes[idx].kind == MPV_MAP) ? t->nodes[idx].count * 2
                                                        : t->nodes[idx].count;
+        if (kids > r->len - r->pos) {
+            t->err = 1;
+            return idx;
+        }
         /* Collect the child node indices first: the recursive reads interleave
          * grandchildren into the node arena, so the link table (not the node
          * arena) is what keeps a node's children contiguous. */
@@ -806,14 +823,12 @@ static int tcp_connect(const char *host, int port, int timeout_s) {
             break;
         }
         if (errno == EINPROGRESS) {
-            fd_set wfds;
-            FD_ZERO(&wfds);
-            FD_SET(fd, &wfds);
-            struct timeval tv;
-            tv.tv_sec = timeout_s;
-            tv.tv_usec = 0;
-            int sel = select(fd + 1, NULL, &wfds, NULL, &tv);
-            if (sel > 0) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            int sel = poll(&pfd, 1, timeout_s > 0 ? timeout_s * 1000 : -1);
+            if (sel > 0 && (pfd.revents & (POLLOUT | POLLERR | POLLHUP))) {
                 int soerr = 0;
                 socklen_t sl = sizeof(soerr);
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) == 0 && soerr == 0) {
@@ -972,6 +987,35 @@ static int transport_read_line(Transport *t, char *buf, size_t cap, int timeout_
  * proxy_url format: http://[user:pass@]host:port */
 /* SOCKS5 CONNECT (RFC 1928) with no auth. Used for the WARP egress pool,
  * whose members are socks5h://127.0.0.1:1110X pinned listeners. */
+static int read_all_fd_timeout(int fd, uint8_t *buf, size_t n, int timeout_ms) {
+    size_t got = 0;
+    double deadline = now_monotonic() + (double)timeout_ms / 1000.0;
+    while (got < n) {
+        double rem = deadline - now_monotonic();
+        if (rem <= 0.0) return -1;
+        int wait_ms = (int)(rem * 1000.0);
+        if (wait_ms < 1) wait_ms = 1;
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int pr = poll(&pfd, 1, wait_ms);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (pr == 0) return -1;
+        ssize_t r = read(fd, buf + got, n - got);
+        if (r > 0) {
+            got += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        return -1;
+    }
+    return 0;
+}
+
 static int socks5_connect(const char *proxy_host, int proxy_port, const char *target_host,
                           int target_port, char *peer_out, size_t peer_cap) {
     int fd = tcp_connect(proxy_host, proxy_port, 10);
@@ -984,14 +1028,7 @@ static int socks5_connect(const char *proxy_host, int proxy_port, const char *ta
         return -1;
     }
     uint8_t resp[2];
-    size_t got = 0;
-    while (got < sizeof(resp)) {
-        int r = read(fd, resp + got, sizeof(resp) - got);
-        if (r > 0) {
-            got += (size_t)r;
-            continue;
-        }
-        if (r < 0 && errno == EINTR) continue;
+    if (read_all_fd_timeout(fd, resp, sizeof(resp), 10000) != 0) {
         close(fd);
         return -1;
     }
@@ -1023,14 +1060,7 @@ static int socks5_connect(const char *proxy_host, int proxy_port, const char *ta
         return -1;
     }
     uint8_t rep[10];
-    got = 0;
-    while (got < 4) {
-        int r = read(fd, rep + got, 4 - got);
-        if (r > 0) {
-            got += (size_t)r;
-            continue;
-        }
-        if (r < 0 && errno == EINTR) continue;
+    if (read_all_fd_timeout(fd, rep, 4, 15000) != 0) {
         close(fd);
         return -1;
     }
@@ -1045,24 +1075,25 @@ static int socks5_connect(const char *proxy_host, int proxy_port, const char *ta
     else if (rep[3] == 0x04) addr_len = 16;
     else if (rep[3] == 0x03) {
         uint8_t l;
-        if (read(fd, &l, 1) != 1) {
+        if (read_all_fd_timeout(fd, &l, 1, 5000) != 0) {
             close(fd);
             return -1;
         }
         addr_len = l;
+    } else {
+        log_msg("SOCKS5 CONNECT invalid ATYP=%u", rep[3]);
+        close(fd);
+        return -1;
     }
     uint8_t discard[256];
     size_t remain = addr_len + 2;
     while (remain > 0) {
         size_t take = remain < sizeof(discard) ? remain : sizeof(discard);
-        int r = read(fd, discard, take);
-        if (r > 0) {
-            remain -= (size_t)r;
-            continue;
+        if (read_all_fd_timeout(fd, discard, take, 5000) != 0) {
+            close(fd);
+            return -1;
         }
-        if (r < 0 && errno == EINTR) continue;
-        close(fd);
-        return -1;
+        remain -= take;
     }
     snprintf(peer_out, peer_cap, "%.*s:%d", (int)(peer_cap > 24 ? peer_cap - 24 : 8), target_host,
              target_port);
@@ -1125,20 +1156,13 @@ static int http_connect(const char *proxy_url, const char *target_host, int targ
     if (fd < 0) return -1;
 
     char req[1024];
-    int req_len = snprintf(req, sizeof(req),
-                           "CONNECT %s:%d HTTP/1.1\r\n"
-                           "Host: %s:%d\r\n"
-                           "Proxy-Authorization: Basic %s\r\n"
-                           "Proxy-Connection: keep-alive\r\n"
-                           "\r\n",
-                           target_host, target_port, target_host, target_port,
-                           "");
-    /* Build Basic credential: base64(user:pass) */
-    char raw[400];
-    int raw_len = snprintf(raw, sizeof(raw), "%s:%s", user, pass);
-    uint8_t enc[600];
-    size_t enc_len = 0;
-    {
+    int req_len = 0;
+    if (user[0] || pass[0]) {
+        /* Build Basic credential: base64(user:pass) */
+        char raw[400];
+        int raw_len = snprintf(raw, sizeof(raw), "%s:%s", user, pass);
+        uint8_t enc[600];
+        size_t enc_len = 0;
         static const char *b64 =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         size_t i = 0;
@@ -1161,15 +1185,21 @@ static int http_connect(const char *proxy_url, const char *target_host, int targ
             enc[enc_len++] = '=';
         }
         enc[enc_len] = '\0';
+        req_len = snprintf(req, sizeof(req),
+                           "CONNECT %s:%d HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "Proxy-Authorization: Basic %s\r\n"
+                           "Proxy-Connection: keep-alive\r\n"
+                           "\r\n",
+                           target_host, target_port, target_host, target_port, (const char *)enc);
+    } else {
+        req_len = snprintf(req, sizeof(req),
+                           "CONNECT %s:%d HTTP/1.1\r\n"
+                           "Host: %s:%d\r\n"
+                           "Proxy-Connection: keep-alive\r\n"
+                           "\r\n",
+                           target_host, target_port, target_host, target_port);
     }
-    /* Rebuild the request with the encoded credential. */
-    req_len = snprintf(req, sizeof(req),
-                       "CONNECT %s:%d HTTP/1.1\r\n"
-                       "Host: %s:%d\r\n"
-                       "Proxy-Authorization: Basic %s\r\n"
-                       "Proxy-Connection: keep-alive\r\n"
-                       "\r\n",
-                       target_host, target_port, target_host, target_port, (const char *)enc);
     if (req_len <= 0 || (size_t)req_len >= sizeof(req)) {
         close(fd);
         return -1;
@@ -1197,6 +1227,14 @@ static int http_connect(const char *proxy_url, const char *target_host, int targ
     return fd;
 }
 
+static void ssl_close(Transport *t) {
+    if (t && t->ssl) {
+        SSL_shutdown(t->ssl);
+        SSL_free(t->ssl);
+        t->ssl = NULL;
+    }
+}
+
 static int start_tls(Transport *t, const char *sni) {
     static SSL_CTX *g_ctx = NULL;
     if (!g_ctx) {
@@ -1206,7 +1244,12 @@ static int start_tls(Transport *t, const char *sni) {
             return -1;
         }
         SSL_CTX_set_min_proto_version(g_ctx, TLS1_2_VERSION);
-        SSL_CTX_set_verify(g_ctx, SSL_VERIFY_NONE, NULL);
+        const char *insec = getenv("KN_TLS_INSECURE");
+        if (insec && atoi(insec) != 0) {
+            SSL_CTX_set_verify(g_ctx, SSL_VERIFY_NONE, NULL);
+        } else {
+            SSL_CTX_set_verify(g_ctx, SSL_VERIFY_PEER, NULL);
+        }
         SSL_CTX_set_default_verify_paths(g_ctx);
     }
     t->ctx = g_ctx;
@@ -1217,12 +1260,11 @@ static int start_tls(Transport *t, const char *sni) {
     }
     if (sni && *sni) {
         SSL_set_tlsext_host_name(t->ssl, sni);
-        struct in_addr ia;
-        (void)ia;
         X509_VERIFY_PARAM *param = SSL_get0_param(t->ssl);
         X509_VERIFY_PARAM_set_hostflags(param, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         if (!SSL_set1_host(t->ssl, sni)) {
             log_msg("SSL_set1_host(%s) failed", sni);
+            ssl_close(t);
             return -1;
         }
     }
@@ -1232,6 +1274,7 @@ static int start_tls(Transport *t, const char *sni) {
         char ebuf[256];
         ERR_error_string_n(e, ebuf, sizeof(ebuf));
         log_msg("SSL_connect failed: %s", ebuf);
+        ssl_close(t);
         return -1;
     }
     return 0;
@@ -1480,6 +1523,8 @@ typedef struct {
 typedef struct {
     uint32_t seq;
     double yaw;
+    double pitch;
+    double dt_ms;
     int move_dir;
     int jump;
     int crouch;
@@ -1547,6 +1592,7 @@ typedef struct {
     /* SYNC_FAILED ("f") counter and the resync flag it sets. */
     uint64_t sync_failed;
     int need_resync;
+    double input_dt_accum;
     /* UPDATE_LEADERS ("7") counter. */
     uint64_t leader_updates;
     /* ENTER_GAME ("frs") seen. */
@@ -1575,6 +1621,9 @@ typedef struct {
     double last_active_input_mono;
     double last_sent_yaw_milli;
     double last_sent_pitch_milli;
+    int last_sent_shoot;
+    int last_sent_ads;
+    int last_sent_reload;
     int keepalive_pulse;
     /* ADD_CHAT ("ch") / ADD_CHAT_I18N ("chi") counters and recent chat ring. */
     uint64_t chat_frames;
@@ -1721,20 +1770,28 @@ static void compute_rtt_stats(const KrState *st, double *out_min, double *out_me
     *out_p95 = sorted[idx95];
 }
 
-static void shard_write_line(KrState *st, const char *line, size_t len) {
+static void shard_write_line(KrState *st, const char *line, size_t len, int is_meta) {
     /* Push live state ticks directly over AF_UNIX SOCK_DGRAM (zero disk wait)
      * BEFORE disk shard checks so live bots never freeze after reaching
      * SHARD_MAX_SESSION_BYTES (16 MiB, ~2 minutes at 60Hz). */
-    if (st->live_fd >= 0 && st->shard_match_id[0] && len > 0 && len < 60000 &&
-        !strstr(line, "\"ev\":\"meta\"")) {
-        char pkt[61000];
+    if (!is_meta && st->live_fd >= 0 && st->shard_match_id[0] && len > 0 && len < 60000) {
+        char hdr[136];
         size_t id_len = strlen(st->shard_match_id);
-        if (id_len + 1 + len <= sizeof(pkt)) {
-            memcpy(pkt, st->shard_match_id, id_len);
-            pkt[id_len] = '\n';
-            memcpy(pkt + id_len + 1, line, len);
-            (void)sendto(st->live_fd, pkt, id_len + 1 + len, MSG_DONTWAIT,
-                         (const struct sockaddr *)&st->live_addr, sizeof(st->live_addr));
+        if (id_len + 1 <= sizeof(hdr)) {
+            memcpy(hdr, st->shard_match_id, id_len);
+            hdr[id_len] = '\n';
+            struct iovec iov[2];
+            iov[0].iov_base = hdr;
+            iov[0].iov_len = id_len + 1;
+            iov[1].iov_base = (void *)line;
+            iov[1].iov_len = len;
+            struct msghdr msg;
+            memset(&msg, 0, sizeof(msg));
+            msg.msg_name = &st->live_addr;
+            msg.msg_namelen = (socklen_t)sizeof(st->live_addr);
+            msg.msg_iov = iov;
+            msg.msg_iovlen = 2;
+            (void)sendmsg(st->live_fd, &msg, MSG_DONTWAIT);
         }
     }
     if (!st->shard.fp || st->shard.failed) {
@@ -1826,8 +1883,8 @@ __attribute__((weak)) int kn_policy_input(double dt_ms, double *out_pitch_milli,
                                           double *out_yaw_milli, int *out_move_dir,
                                           int *out_shoot, int *out_reload) {
     (void)dt_ms;
-    if (out_pitch_milli) *out_pitch_milli = 0.0;
-    if (out_yaw_milli) *out_yaw_milli = 0.0;
+    (void)out_pitch_milli;
+    (void)out_yaw_milli;
     if (out_move_dir) *out_move_dir = -1;
     if (out_shoot) *out_shoot = 0;
     if (out_reload) *out_reload = 0;
@@ -1880,6 +1937,7 @@ __attribute__((weak)) void kn_policy_step_dead_reckon(double *x, double *y, doub
     (void)on_ground;
     (void)dt_s;
 }
+#endif /* KN_HAVE_POLICY_HDR */
 
 __attribute__((weak)) void kn_policy_step_client_pred(double *x, double *y, double *z,
                                                       double *vx, double *vy, double *vz,
@@ -1889,9 +1947,19 @@ __attribute__((weak)) void kn_policy_step_client_pred(double *x, double *y, doub
     (void)move_dir;
     (void)jump;
     (void)crouch;
+#ifdef KN_HAVE_POLICY_HDR
     kn_policy_step_dead_reckon(x, y, z, vx, vy, vz, on_ground, dt_s);
+#else
+    (void)x;
+    (void)y;
+    (void)z;
+    (void)vx;
+    (void)vy;
+    (void)vz;
+    (void)on_ground;
+    (void)dt_s;
+#endif
 }
-#endif /* KN_HAVE_POLICY_HDR */
 
 /* Official Krunker map stems (0..46), matching KrunkNative/assets/maps/official/
  * and kr-assets/src/map_loader.rs OFFICIAL_MAPS. */
@@ -2259,8 +2327,15 @@ static int c2s_send_enter(KrState *st, Transport *t, int class_index, const char
 static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
                            double pitch_milli, double yaw_milli, int move_dir, int shoot,
                            int ads, int jump, int reload, int crouch, int swap_weap) {
+    double eff_dt = dt_ms + st->input_dt_accum;
+    int dt_i = (int)llround(eff_dt);
+    if (dt_i < 1) dt_i = 1;
+    st->input_dt_accum = eff_dt - (double)dt_i;
+    st->last_sent_shoot = shoot ? 1 : 0;
+    st->last_sent_ads = ads ? 1 : 0;
+    st->last_sent_reload = reload ? 1 : 0;
     char dts[32];
-    snprintf(dts, sizeof(dts), "%d", (int)(dt_ms + 0.5));
+    snprintf(dts, sizeof(dts), "%d", dt_i);
     size_t dts_len = strlen(dts);
 
     MpValue angles[2];
@@ -2300,8 +2375,10 @@ static int c2s_send_input(KrState *st, Transport *t, uint32_t seq, double dt_ms,
 
     MpValue args[6];
     memset(args, 0, sizeof(args));
+    int resync = st->need_resync ? 1 : 0;
+    st->need_resync = 0;
     args[0].kind = MP_INT;
-    args[0].v.i = 0; /* resync */
+    args[0].v.i = resync; /* resync */
     args[1].kind = MP_UINT;
     args[1].v.u = seq;
     args[2].kind = MP_STR;
@@ -2713,6 +2790,21 @@ static void capture_peer_snapshot(KrState *st) {
     }
 }
 
+static void buf_appendf(char *buf, size_t cap, size_t *off, const char *fmt, ...) {
+    if (!buf || !off || cap == 0 || *off + 1 >= cap) return;
+    size_t rem = cap - *off;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *off, rem, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if ((size_t)n >= rem) {
+        *off = cap - 1;
+    } else {
+        *off += (size_t)n;
+    }
+}
+
 static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double client_dt_ms,
                               const char *source, const char *vel_source) {
     char line[65536];
@@ -2727,8 +2819,9 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
     int hp = p->hp >= 0 ? p->hp : 0;
     /* Refresh the peer snapshot so the row carries every peer we know. */
     capture_peer_snapshot(st);
-    int n = snprintf(
-        line, sizeof(line),
+    size_t off = 0;
+    buf_appendf(
+        line, sizeof(line), &off,
         "{\"ev\":\"state\",\"schema_version\":%d,\"title\":\"%s\",\"profile_id\":%d,"
         "\"match_id\":\"%s\",\"round_id\":\"%s\",\"player_id\":%d,\"uid\":%d,"
         "\"t_ms\":%lld,\"input_seq\":%llu,\"client_dt_ms\":%.2f,\"active\":1,"
@@ -2743,29 +2836,17 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
         p->sid, (long long)t_ms, (unsigned long long)st->input_seq, client_dt_ms, px, py, pz, vx,
         vy, vz, yaw, pitch, hp, source, vel_source, st->session_nonce,
         (unsigned long long)st->shard.dropped, st->session_nonce);
-    if (n > 0 && (size_t)n < sizeof(line)) {
-        /* Append the widened capture blocks. Every key is ALWAYS present,
-         * possibly with an empty array, so a consumer never has to handle a
-         * missing key. */
-        /* The base row ends with the human_proof object, with no closing
-         * brace for the row itself, so the widened blocks below are
-         * appended inside the same JSON object. */
-        size_t off = (size_t)n;
-        line[off] = '\0';
-        if (off < sizeof(line) - 1) off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                                             ",\"tick\":%lld", st->tick);
-        if (st->map_index_seen && off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"map_index\":%d",
-                                    st->map_index);
-        if (st->map_name[0] && strcmp(st->map_name, "unknown") != 0 && off < sizeof(line) - 64) {
+    if (off > 0 && off < sizeof(line) - 1) {
+        buf_appendf(line, sizeof(line), &off, ",\"tick\":%lld", st->tick);
+        if (st->map_index_seen)
+            buf_appendf(line, sizeof(line), &off, ",\"map_index\":%d", st->map_index);
+        if (st->map_name[0] && strcmp(st->map_name, "unknown") != 0) {
             char esc_map[80];
             json_escape_ascii(st->map_name, esc_map, sizeof(esc_map));
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"map_name\":\"%s\"",
-                                    esc_map);
+            buf_appendf(line, sizeof(line), &off, ",\"map_name\":\"%s\"", esc_map);
         }
-        if (st->self_sid_known && st->self_sid > 0 && off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"self_sid\":%d",
-                                    st->self_sid);
+        if (st->self_sid_known && st->self_sid > 0)
+            buf_appendf(line, sizeof(line), &off, ",\"self_sid\":%d", st->self_sid);
         {
             const Peer *sp = p;
             if (st->self_sid_known && st->self_sid > 0) {
@@ -2776,107 +2857,84 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
                     }
                 }
             }
-            if (off < sizeof(line) - 128) {
-                off += (size_t)snprintf(
-                    line + off, sizeof(line) - off,
-                    ",\"class_index\":%d,\"weapon\":%d,\"streak\":%d,\"score\":%d,\"kills\":%d,\"deaths\":%d",
-                    sp->class_index, sp->weapon, sp->streak, sp->score, sp->kills, sp->deaths);
-                if (sp->ammo_seen) {
-                    off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                            ",\"ammo\":%d,\"max_ammo\":%d", sp->ammo,
-                                            sp->max_ammo > 0 ? sp->max_ammo : sp->ammo);
-                }
+            buf_appendf(
+                line, sizeof(line), &off,
+                ",\"class_index\":%d,\"weapon\":%d,\"streak\":%d,\"score\":%d,\"kills\":%d,\"deaths\":%d",
+                sp->class_index, sp->weapon, sp->streak, sp->score, sp->kills, sp->deaths);
+            if (sp->ammo_seen) {
+                buf_appendf(line, sizeof(line), &off, ",\"ammo\":%d,\"max_ammo\":%d", sp->ammo,
+                            sp->max_ammo > 0 ? sp->max_ammo : sp->ammo);
             }
         }
-        if (st->timer_text[0] && off < sizeof(line) - 64) {
+        if (st->timer_text[0]) {
             char esc_timer[48];
             json_escape_ascii(st->timer_text, esc_timer, sizeof(esc_timer));
-            off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                    ",\"timer\":\"%s\",\"timer_ms\":%lld", esc_timer,
-                                    (long long)st->timer_ms);
+            buf_appendf(line, sizeof(line), &off, ",\"timer\":\"%s\",\"timer_ms\":%lld",
+                        esc_timer, (long long)st->timer_ms);
         }
-        if (off < sizeof(line) - 128) {
-            off += (size_t)snprintf(
-                line + off, sizeof(line) - off,
-                ",\"input\":{\"move_dir\":%d,\"shoot\":%d,\"ads\":%d,\"jump\":%d,"
-                "\"reload\":%d,\"crouch\":%d}",
-                st->last_move_dir, st->last_shoot, st->last_ads, st->last_jump,
-                st->last_reload, st->last_crouch);
-        }
-        if (off < sizeof(line) - 64) {
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"team_scores\":[%d,%d]",
-                                    st->team_score_a, st->team_score_b);
-        }
-        if (off < sizeof(line) - 96) {
+        buf_appendf(
+            line, sizeof(line), &off,
+            ",\"input\":{\"move_dir\":%d,\"shoot\":%d,\"ads\":%d,\"jump\":%d,"
+            "\"reload\":%d,\"crouch\":%d}",
+            st->last_move_dir, st->last_shoot, st->last_ads, st->last_jump,
+            st->last_reload, st->last_crouch);
+        buf_appendf(line, sizeof(line), &off, ",\"team_scores\":[%d,%d]",
+                    st->team_score_a, st->team_score_b);
+        {
             double out_ping = (st->ping_ms >= 0.0)
                                   ? st->ping_ms
                                   : ((st->server_ping_ms > 0) ? (double)st->server_ping_ms : -1.0);
-            off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                    ",\"ping_ms\":%.1f,\"fps\":%.1f,\"manual\":%d", out_ping,
-                                    st->fps, st->manual_control ? 1 : 0);
-            if (st->server_ping_ms > 0 && off < sizeof(line) - 48) {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        ",\"server_ping_ms\":%lld",
-                                        (long long)st->server_ping_ms);
+            buf_appendf(line, sizeof(line), &off,
+                        ",\"ping_ms\":%.1f,\"fps\":%.1f,\"manual\":%d", out_ping,
+                        st->fps, st->manual_control ? 1 : 0);
+            if (st->server_ping_ms > 0) {
+                buf_appendf(line, sizeof(line), &off, ",\"server_ping_ms\":%lld",
+                            (long long)st->server_ping_ms);
             }
-            if (st->self_dead && st->killer_sid > 0 && off < sizeof(line) - 128) {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        ",\"killer_sid\":%d", st->killer_sid);
+            if (st->self_dead && st->killer_sid > 0) {
+                buf_appendf(line, sizeof(line), &off, ",\"killer_sid\":%d", st->killer_sid);
                 const Peer *kp = peer_by_sid(st, st->killer_sid);
                 if (kp && kp->name[0]) {
                     char esc_kn[96];
                     json_escape_ascii(kp->name, esc_kn, sizeof(esc_kn));
-                    off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                            ",\"killer_name\":\"%s\"", esc_kn);
+                    buf_appendf(line, sizeof(line), &off, ",\"killer_name\":\"%s\"", esc_kn);
                 }
             }
-            if (off < sizeof(line) - 24) {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        ",\"ads\":%d", st->last_ads ? 1 : 0);
-            }
+            buf_appendf(line, sizeof(line), &off, ",\"ads\":%d", st->last_ads ? 1 : 0);
         }
 
-        /* raw_frames: the literal wire type plus the raw argument values,
-         * so a future analyzer can re-derive anything. */
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"raw_frames\":[");
+        buf_appendf(line, sizeof(line), &off, ",\"raw_frames\":[");
         for (int i = 0; i < st->raw_count && off < sizeof(line) - 64; i++) {
             const RawFrame *rf = &st->raw[i];
-            off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                    "%s{\"type\":\"%s\",\"argc\":%d,\"args\":[", i ? "," : "",
-                                    rf->type, rf->argc);
+            buf_appendf(line, sizeof(line), &off,
+                        "%s{\"type\":\"%s\",\"argc\":%d,\"args\":[", i ? "," : "",
+                        rf->type, rf->argc);
             for (int a = 0; a < rf->argc && a < RAW_ARG_MAX && off < sizeof(line) - 64; a++) {
-                if (a) off += (size_t)snprintf(line + off, sizeof(line) - off, ",");
+                if (a) buf_appendf(line, sizeof(line), &off, ",");
                 switch (rf->arg_kind[a]) {
                     case MPV_STR:
-                        off += (size_t)snprintf(line + off, sizeof(line) - off, "\"%s\"",
-                                                rf->arg_str[a]);
+                        buf_appendf(line, sizeof(line), &off, "\"%s\"", rf->arg_str[a]);
                         break;
                     case MPV_BOOL:
-                        off += (size_t)snprintf(line + off, sizeof(line) - off, "%d",
-                                                rf->arg_num[a] != 0.0 ? 1 : 0);
+                        buf_appendf(line, sizeof(line), &off, "%d", rf->arg_num[a] != 0.0 ? 1 : 0);
                         break;
                     case MPV_NIL:
-                        off += (size_t)snprintf(line + off, sizeof(line) - off, "null");
+                        buf_appendf(line, sizeof(line), &off, "null");
                         break;
                     default:
-                        off += (size_t)snprintf(line + off, sizeof(line) - off, "%.6g",
-                                                rf->arg_num[a]);
+                        buf_appendf(line, sizeof(line), &off, "%.6g", rf->arg_num[a]);
                         break;
                 }
             }
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]}");
+            buf_appendf(line, sizeof(line), &off, "]}");
         }
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]");
+        buf_appendf(line, sizeof(line), &off, "]");
 
-        /* peers: every peer we know about, at capture rate. */
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"peers\":[");
+        buf_appendf(line, sizeof(line), &off, ",\"peers\":[");
         for (int i = 0; i < st->snap_count && off < sizeof(line) - 160; i++) {
             const PeerSnapshot *sn = &st->snap[i];
-            off += (size_t)snprintf(
-                line + off, sizeof(line) - off,
+            buf_appendf(
+                line, sizeof(line), &off,
                 "%s{\"sid\":%d,\"player_id\":%d,\"name\":\"%s\",\"class_index\":%d,\"team\":%d,"
                 "\"score\":%d,\"kills\":%d,\"deaths\":%d,\"streak\":%d,"
                 "\"pos\":[%.3f,%.3f,%.3f],\"vel\":[%.3f,%.3f,%.3f],"
@@ -2887,44 +2945,35 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
                 sn->vz, sn->yaw, sn->pitch, sn->hp, sn->max_hp, sn->weapon, sn->on_ground,
                 sn->crouch, sn->tick);
         }
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]");
+        buf_appendf(line, sizeof(line), &off, "]");
 
-        /* leaderboard: live players sorted/exported for HUD #leaderContainer */
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"leaderboard\":[");
+        buf_appendf(line, sizeof(line), &off, ",\"leaderboard\":[");
         for (int i = 0; i < st->snap_count && off < sizeof(line) - 128; i++) {
             const PeerSnapshot *sn = &st->snap[i];
-            off += (size_t)snprintf(
-                line + off, sizeof(line) - off,
+            buf_appendf(
+                line, sizeof(line), &off,
                 "%s{\"sid\":%d,\"name\":\"%s\",\"score\":%d,\"kills\":%d,\"deaths\":%d,\"team\":%d}",
                 i ? "," : "", sn->sid, sn->name, sn->score, sn->kills, sn->deaths, sn->team);
         }
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]");
+        buf_appendf(line, sizeof(line), &off, "]");
 
-        /* chat: recent live chat messages from S2C "ch" / "chi" */
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"chat\":[");
+        buf_appendf(line, sizeof(line), &off, ",\"chat\":[");
         {
             int start = (st->chat_ring_head - st->chat_ring_count + 8) % 8;
             for (int i = 0; i < st->chat_ring_count && off < sizeof(line) - 180; i++) {
                 int idx = (start + i) % 8;
-                off += (size_t)snprintf(line + off, sizeof(line) - off, "%s\"%s\"", i ? "," : "",
-                                        st->chat_ring[idx]);
+                buf_appendf(line, sizeof(line), &off, "%s\"%s\"", i ? "," : "",
+                            st->chat_ring[idx]);
             }
         }
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]");
+        buf_appendf(line, sizeof(line), &off, "]");
 
-        /* events: every event with the tick it happened on. */
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, ",\"events\":[");
+        buf_appendf(line, sizeof(line), &off, ",\"events\":[");
         for (int i = 0; i < st->event_count && off < sizeof(line) - 256; i++) {
             const CaptureEvent *ev = &st->events[i];
             if (strcmp(ev->kind, "kill") == 0) {
-                off += (size_t)snprintf(
-                    line + off, sizeof(line) - off,
+                buf_appendf(
+                    line, sizeof(line), &off,
                     "%s{\"tick\":%lld,\"kind\":\"kill\",\"sid\":%d,"
                     "\"killer_sid\":%d,\"killer_name\":\"%s\","
                     "\"victim_sid\":%d,\"victim_name\":\"%s\","
@@ -2932,43 +2981,35 @@ static void emit_state_record(KrState *st, const Peer *p, int64_t t_ms, double c
                     i ? "," : "", ev->tick, ev->sid, ev->killer_sid, ev->killer_name,
                     ev->victim_sid, ev->victim_name, ev->weapon_id, ev->amount, ev->extra);
             } else {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        "%s{\"tick\":%lld,\"kind\":\"%s\",\"sid\":%d,"
-                                        "\"amount\":%.3f,\"extra\":\"%s\"}",
-                                        i ? "," : "", ev->tick, ev->kind, ev->sid, ev->amount,
-                                        ev->extra);
+                buf_appendf(line, sizeof(line), &off,
+                            "%s{\"tick\":%lld,\"kind\":\"%s\",\"sid\":%d,"
+                            "\"amount\":%.3f,\"extra\":\"%s\"}",
+                            i ? "," : "", ev->tick, ev->kind, ev->sid, ev->amount, ev->extra);
             }
         }
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "]");
+        buf_appendf(line, sizeof(line), &off, "]");
 
-        /* prediction: the client side predicted position, when the policy
-         * hook produced one. */
-        if (off < sizeof(line) - 1) {
-            if (st->pred_valid) {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        ",\"prediction\":{\"px\":%.3f,\"py\":%.3f,"
-                                        "\"pz\":%.3f,\"err\":%.4f}",
-                                        st->pred_x, st->pred_y, st->pred_z,
-                                        sqrt((st->pred_x - px) * (st->pred_x - px) +
-                                             (st->pred_y - py) * (st->pred_y - py) +
-                                             (st->pred_z - pz) * (st->pred_z - pz)));
-            } else {
-                off += (size_t)snprintf(line + off, sizeof(line) - off,
-                                        ",\"prediction\":null");
-            }
+        if (st->pred_valid) {
+            buf_appendf(line, sizeof(line), &off,
+                        ",\"prediction\":{\"px\":%.3f,\"py\":%.3f,"
+                        "\"pz\":%.3f,\"err\":%.4f}",
+                        st->pred_x, st->pred_y, st->pred_z,
+                        sqrt((st->pred_x - px) * (st->pred_x - px) +
+                             (st->pred_y - py) * (st->pred_y - py) +
+                             (st->pred_z - pz) * (st->pred_z - pz)));
+        } else {
+            buf_appendf(line, sizeof(line), &off, ",\"prediction\":null");
         }
 
-        if (off < sizeof(line) - 1)
-            off += (size_t)snprintf(line + off, sizeof(line) - off, "}\n");
+        buf_appendf(line, sizeof(line), &off,
+                    ",\"shooting\":%d,\"ads\":%d,\"reloading\":%d}\n",
+                    st->last_sent_shoot, st->last_sent_ads, st->last_sent_reload);
 
-        if (off < sizeof(line)) {
-            shard_write_line(st, line, off);
+        if (off < sizeof(line) && off >= 2 && line[off - 1] == '\n') {
+            shard_write_line(st, line, off, 0);
             if (st->first_t_ms == 0 || t_ms < st->first_t_ms) st->first_t_ms = t_ms;
             if (t_ms > st->last_t_ms) st->last_t_ms = t_ms;
             st->tick++;
-            /* The capture blocks are per-row, so clear them for the next
-             * row. The counters stay for the session summary. */
             st->raw_count = 0;
             st->event_count = 0;
             st->snap_count = 0;
@@ -2984,22 +3025,21 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
     rd.data = payload;
     rd.len = len - 2;
     rd.pos = 0;
-    MpTree tree = st->s2c_tree;
-    tree.node_count = 0;
-    tree.link_count = 0;
-    tree.err = 0;
-    size_t root = mp_tree_read(&tree, &rd, 0);
-    st->s2c_tree = tree;
-    if (tree.err) {
+    MpTree *tree = &st->s2c_tree;
+    tree->node_count = 0;
+    tree->link_count = 0;
+    tree->err = 0;
+    size_t root = mp_tree_read(tree, &rd, 0);
+    if (tree->err) {
         st->decode_errors++;
         return;
     }
-    const MpNode *rn = &tree.nodes[root];
+    const MpNode *rn = &tree->nodes[root];
     if (rn->kind != MPV_ARRAY || rn->count < 1) {
         st->decode_errors++;
         return;
     }
-    const MpNode *wire_node = node_child(&tree, rn, 0);
+    const MpNode *wire_node = node_child(tree, rn, 0);
     if (!wire_node || wire_node->kind != MPV_STR) {
         st->decode_errors++;
         return;
@@ -3010,19 +3050,19 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
     mp_str_copy(wire_node, wire, sizeof(wire));
     /* Capture the frame verbatim BEFORE dispatch, so even a frame we do not
      * understand ends up in the shard. */
-    capture_raw_frame(st, wire, &tree, rn, rn->count - 1);
+    capture_raw_frame(st, wire, tree, rn, rn->count - 1);
     if (st->trace) {
         log_msg("TRACE s2c wire='%s' argc=%zu", wire, rn->count);
         /* Dump the first few arguments so the frame shape can be checked
          * against the shipped client without a debugger. */
         for (size_t ti = 1; ti < rn->count && ti <= 6; ti++) {
-            const MpNode *a = node_child(&tree, rn, ti);
+            const MpNode *a = node_child(tree, rn, ti);
             if (!a) continue;
             if (a->kind == MPV_ARRAY) {
                 char abuf[256];
                 size_t o = 0;
                 for (size_t k = 0; k < a->count && k < 12; k++) {
-                    const MpNode *v = node_child(&tree, a, k);
+                    const MpNode *v = node_child(tree, a, k);
                     if (!v) break;
                     o += (size_t)snprintf(abuf + o, sizeof(abuf) - o, "%s%lld", o ? "," : "",
                                           (long long)mp_num(v, -999999));
@@ -3055,13 +3095,13 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
     const MpNode *args = NULL;
     size_t nargs = 0;
     if (rn->count > 1) {
-        args = node_child(&tree, rn, 1);
+        args = node_child(tree, rn, 1);
         nargs = rn->count - 1;
     }
     (void)args;
     (void)nargs;
 
-#define ARG(i) node_child(&tree, rn, (i) + 1)
+#define ARG(i) node_child(tree, rn, (i) + 1)
 
     int64_t t_ms = now_wall_ms();
 
@@ -3079,7 +3119,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         if (st->trace) {
             log_msg("TRACE init: argc=%zu", rn->count);
             for (size_t i = 0; i + 1 < rn->count; i++) {
-                const MpNode *a = node_child(&tree, rn, i + 1);
+                const MpNode *a = node_child(tree, rn, i + 1);
                 const char *kind = "?";
                 switch (a->kind) {
                     case MPV_NIL: kind = "nil"; break;
@@ -3130,8 +3170,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *cfg_map = ARG(6);
         if (cfg_map && cfg_map->kind == MPV_MAP) {
             for (size_t k = 0; k + 1 < cfg_map->count; k += 2) {
-                const MpNode *kn = node_child(&tree, cfg_map, k);
-                const MpNode *vn = node_child(&tree, cfg_map, k + 1);
+                const MpNode *kn = node_child(tree, cfg_map, k);
+                const MpNode *vn = node_child(tree, cfg_map, k + 1);
                 if ((mp_str_eq(kn, "name") || mp_str_eq(kn, "map") || mp_str_eq(kn, "mapName")) &&
                     vn && vn->kind == MPV_STR) {
                     mp_str_copy(vn, wire_map_name, sizeof(wire_map_name));
@@ -3214,8 +3254,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             size_t step = ADD_PLAYERS_STRIDE;
             for (size_t off = start_off; off + 6 <= total_len; off += step) {
                 size_t avail = total_len - off;
-                const MpNode *f0 = node_child(&tree, flat, off + 0);
-                const MpNode *f1 = node_child(&tree, flat, off + 1);
+                const MpNode *f0 = node_child(tree, flat, off + 0);
+                const MpNode *f1 = node_child(tree, flat, off + 1);
                 char sock[80];
                 mp_str_copy(f0, sock, sizeof(sock));
                 int32_t sid = (int32_t)mp_num(f1, -1);
@@ -3229,15 +3269,15 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                     continue;
                 }
                 if (sock[0]) snprintf(p->socket_id, sizeof(p->socket_id), "%s", sock);
-                p->x = mp_num(node_child(&tree, flat, off + 2), p->x);
-                p->y = mp_num(node_child(&tree, flat, off + 3), p->y);
-                p->z = mp_num(node_child(&tree, flat, off + 4), p->z);
+                p->x = mp_num(node_child(tree, flat, off + 2), p->x);
+                p->y = mp_num(node_child(tree, flat, off + 3), p->y);
+                p->z = mp_num(node_child(tree, flat, off + 4), p->z);
                 char nm[48], al[48];
                 nm[0] = '\0';
                 al[0] = '\0';
-                mp_str_copy(node_child(&tree, flat, off + 5), nm, sizeof(nm));
+                mp_str_copy(node_child(tree, flat, off + 5), nm, sizeof(nm));
                 if (avail > 28) {
-                    mp_str_copy(node_child(&tree, flat, off + 28), al, sizeof(al));
+                    mp_str_copy(node_child(tree, flat, off + 28), al, sizeof(al));
                 }
                 const char *real_name = al[0] ? al : nm;
                 if (real_name[0]) {
@@ -3250,15 +3290,16 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                         snprintf(p->name, sizeof(p->name), "Guest_%d", sid);
                     }
                 }
-                if (avail > 6) p->class_index = (int)mp_num(node_child(&tree, flat, off + 6), p->class_index);
-                if (avail > 7) p->hp = (int)mp_num(node_child(&tree, flat, off + 7), 100);
-                if (avail > 8) p->max_hp = (int)mp_num(node_child(&tree, flat, off + 8), 100);
-                if (avail > 9) p->team = (int)mp_num(node_child(&tree, flat, off + 9), p->team);
-                if (avail > 18) p->yaw = mp_num(node_child(&tree, flat, off + 18), p->yaw);
-                if (avail > 44) p->is_bot_wire = mp_bool(node_child(&tree, flat, off + 44), 0);
+                if (avail > 6) p->class_index = (int)mp_num(node_child(tree, flat, off + 6), p->class_index);
+                if (avail > 7) p->hp = (int)mp_num(node_child(tree, flat, off + 7), 100);
+                if (avail > 8) p->max_hp = (int)mp_num(node_child(tree, flat, off + 8), 100);
+                if (avail > 9) p->team = (int)mp_num(node_child(tree, flat, off + 9), p->team);
+                if (avail > 18) p->yaw = mp_num(node_child(tree, flat, off + 18), p->yaw);
+                if (avail > 44) p->is_bot_wire = mp_bool(node_child(tree, flat, off + 44), 0);
                 p->seen = 1;
                 if (st->self_socket_id[0] && sock[0] && strcmp(sock, st->self_socket_id) == 0) {
                     st->self_sid = sid;
+                    st->self_sid_known = 1;
                     st->entered_game = 1;
                     if (p->hp > 0) {
                         st->self_dead = 0;
@@ -3279,10 +3320,10 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             for (size_t i = 0; i + 1 < list->count; i += 3) {
                 char sock[80], nm[48], al[48];
                 sock[0] = nm[0] = al[0] = '\0';
-                mp_str_copy(node_child(&tree, list, i), sock, sizeof(sock));
-                mp_str_copy(node_child(&tree, list, i + 1), nm, sizeof(nm));
+                mp_str_copy(node_child(tree, list, i), sock, sizeof(sock));
+                mp_str_copy(node_child(tree, list, i + 1), nm, sizeof(nm));
                 if (i + 2 < list->count) {
-                    mp_str_copy(node_child(&tree, list, i + 2), al, sizeof(al));
+                    mp_str_copy(node_child(tree, list, i + 2), al, sizeof(al));
                 }
                 const char *real_name = al[0] ? al : nm;
                 if (!sock[0] || !real_name[0]) continue;
@@ -3325,9 +3366,9 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 int nil11 = 0, num11 = 0, score9 = 0, score12 = 0, nplayers = 0;
                 for (size_t off = 0; off + UPDATE_PLAYERS_STRIDE <= flat->count;
                      off += UPDATE_PLAYERS_STRIDE) {
-                    const MpNode *s11 = node_child(&tree, flat, off + 11);
-                    const MpNode *w9 = node_child(&tree, flat, off + 9);
-                    const MpNode *w12 = node_child(&tree, flat, off + 12);
+                    const MpNode *s11 = node_child(tree, flat, off + 11);
+                    const MpNode *w9 = node_child(tree, flat, off + 9);
+                    const MpNode *w12 = node_child(tree, flat, off + 12);
                     if (!s11 || !w9 || !w12) continue;
                     if (s11->kind == MPV_NIL) nil11++;
                     else if (s11->kind == MPV_INT || s11->kind == MPV_UINT ||
@@ -3369,7 +3410,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             for (size_t off = 0; off + UPDATE_PLAYERS_STRIDE <= flat->count;
                  off += UPDATE_PLAYERS_STRIDE) {
                 /* UPDATE_PLAYERS is also FLAT: 13 slots per player. */
-                int32_t sid = (int32_t)mp_num(node_child(&tree, flat, off + 0), -1);
+                int32_t sid = (int32_t)mp_num(node_child(tree, flat, off + 0), -1);
                 /* Prefer fresh S2C "l" (SYNC_PLAYER) for self when <= 120ms old,
                  * but accept 10-20 Hz S2C "k" (UPDATE_PLAYERS) whenever "l" is
                  * stale so self->pos tracks authoritative server position continuously. */
@@ -3381,27 +3422,27 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 if (!p) continue;
                 double prev_x = p->x, prev_z = p->z;
                 int64_t prev_t = st->last_self_pos_t_ms;
-                p->x = mp_num(node_child(&tree, flat, off + 1), p->x);
-                p->y = mp_num(node_child(&tree, flat, off + 2), p->y);
-                p->z = mp_num(node_child(&tree, flat, off + 3), p->z);
-                double yaw_deg = mp_num(node_child(&tree, flat, off + 4), 0);
-                double pitch_deg = mp_num(node_child(&tree, flat, off + 5), 0);
+                p->x = mp_num(node_child(tree, flat, off + 1), p->x);
+                p->y = mp_num(node_child(tree, flat, off + 2), p->y);
+                p->z = mp_num(node_child(tree, flat, off + 3), p->z);
+                double yaw_deg = mp_num(node_child(tree, flat, off + 4), 0);
+                double pitch_deg = mp_num(node_child(tree, flat, off + 5), 0);
                 p->yaw = yaw_deg * 3.14159265358979323846 / 180.0;
                 p->pitch = pitch_deg * 3.14159265358979323846 / 180.0;
-                p->on_ground = mp_bool(node_child(&tree, flat, off + 7), 0);
-                p->crouch = mp_num(node_child(&tree, flat, off + 8), p->crouch);
+                p->on_ground = mp_bool(node_child(tree, flat, off + 7), 0);
+                p->crouch = mp_num(node_child(tree, flat, off + 8), p->crouch);
                 /* Weapon index differs between shapes:
                  *   in-house: sid,x,y,z,yaw,pitch,?,onGround,?,weapon  (off+9)
                  *   public  : sid,x,y,z,yaw,pitch,step,onGround,?,?,?,?,weapon (off+12)
                  * Autodetect once per session by checking which slot holds a
                  * plausible weapon id (weapons are small positive ints and the
                  * public slot is the LAST field of the 13-slot block). */
-                p->weapon = (int)mp_num(node_child(&tree, flat, off + st->weapon_index),
+                p->weapon = (int)mp_num(node_child(tree, flat, off + st->weapon_index),
                                         p->weapon);
                 if (is_self) {
                     if (p->on_ground) p->vy = 0.0;
                     if (prev_t > 0 && t_ms > prev_t && (t_ms - prev_t) < 500 &&
-                        (st->last_sync_t_ms <= 0 || (t_ms - st->last_sync_t_ms) > 250)) {
+                        (st->last_sync_t_ms <= 0 || (t_ms - st->last_sync_t_ms) > 120)) {
                         double dt_s = (double)(t_ms - prev_t) / 1000.0;
                         double evx = (p->x - prev_x) / dt_s;
                         double evz = (p->z - prev_z) / dt_s;
@@ -3425,14 +3466,14 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             st->self_sid >= 0) {
             /* Consume ack_seq ring slot without inflating ping_ms with ~1Hz "l" batching delay.
              * Prefer Krunker's authoritative sync_ping field (arr[1]) when positive. */
-            uint32_t ack_seq = (uint32_t)mp_num(node_child(&tree, arr, 0), 0.0);
+            uint32_t ack_seq = (uint32_t)mp_num(node_child(tree, arr, 0), 0.0);
             if (ack_seq > 0) {
                 uint32_t slot = ack_seq & (RTT_RING_SZ - 1);
                 if (st->input_sent_seq[slot] == ack_seq) {
                     st->input_sent_seq[slot] = 0;
                 }
             }
-            double sync_ping = mp_num(node_child(&tree, arr, 1), -1.0);
+            double sync_ping = mp_num(node_child(tree, arr, 1), -1.0);
             if (sync_ping > 0.0) {
                 st->server_ping_ms = (int64_t)llround(sync_ping);
                 record_rtt_sample(st, sync_ping);
@@ -3446,20 +3487,20 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 double prev_vis_x = p->x + st->pred_corr_x;
                 double prev_vis_y = p->y + st->pred_corr_y;
                 double prev_vis_z = p->z + st->pred_corr_z;
-                p->x = mp_num(node_child(&tree, arr, 2), p->x);
-                p->y = mp_num(node_child(&tree, arr, 3), p->y);
-                p->z = mp_num(node_child(&tree, arr, 4), p->z);
+                p->x = mp_num(node_child(tree, arr, 2), p->x);
+                p->y = mp_num(node_child(tree, arr, 3), p->y);
+                p->z = mp_num(node_child(tree, arr, 4), p->z);
                 /* replication.rs encodes vel in units/ms; the shard stores units/s. */
-                p->vy = mp_num(node_child(&tree, arr, 5), 0.0) * 1000.0;
-                p->vx = mp_num(node_child(&tree, arr, 6), 0.0) * 1000.0;
-                p->vz = mp_num(node_child(&tree, arr, 7), 0.0) * 1000.0;
+                p->vy = mp_num(node_child(tree, arr, 5), 0.0) * 1000.0;
+                p->vx = mp_num(node_child(tree, arr, 6), 0.0) * 1000.0;
+                p->vz = mp_num(node_child(tree, arr, 7), 0.0) * 1000.0;
                 if (st->manual_control != 1) {
-                    double syaw = mp_num(node_child(&tree, arr, 8), p->yaw);
+                    double syaw = mp_num(node_child(tree, arr, 8), p->yaw);
                     while (syaw > 3.14159265358979323846) syaw -= 6.28318530717958647692;
                     while (syaw < -3.14159265358979323846) syaw += 6.28318530717958647692;
                     p->yaw = syaw;
                 }
-                p->on_ground = mp_bool(node_child(&tree, arr, 9), 0);
+                p->on_ground = mp_bool(node_child(tree, arr, 9), 0);
                 if (!st->self_dead && ack_seq > 0 && st->last_sent_seq > ack_seq) {
                     uint32_t start = ack_seq + 1;
                     uint32_t end = st->last_sent_seq;
@@ -3467,12 +3508,13 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                     for (uint32_t s = start; s <= end; s++) {
                         const InputHist *h = &st->input_hist[s & 63];
                         if (h->seq == s) {
+                            double hdt = (h->dt_ms > 0.0) ? h->dt_ms : INPUT_DT_MS;
                             kn_policy_step_client_pred(&p->x, &p->y, &p->z,
                                                        &p->vx, &p->vy, &p->vz,
                                                        &p->on_ground,
                                                        h->yaw, h->move_dir,
                                                        h->jump, h->crouch,
-                                                       INPUT_DT_MS / 1000.0);
+                                                       hdt / 1000.0);
                         }
                     }
                 }
@@ -3486,8 +3528,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                     st->pred_corr_y = 0.0;
                     st->pred_corr_z = 0.0;
                 }
-                p->crouch = mp_num(node_child(&tree, arr, 16), p->crouch);
-                p->weapon = (int)mp_num(node_child(&tree, arr, 17), p->weapon);
+                p->crouch = mp_num(node_child(tree, arr, 16), p->crouch);
+                p->weapon = (int)mp_num(node_child(tree, arr, 17), p->weapon);
                 p->seen = 1;
                 /* If we were waiting for respawn and the server teleported us
                  * to a new spawn point, mark ourselves alive again. */
@@ -3512,8 +3554,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *hp_node = NULL;
         const MpNode *sid_node = NULL;
         if (a0 && a0->kind == MPV_ARRAY && a0->count >= 1) {
-            hp_node = node_child(&tree, a0, 0);
-            if (a0->count >= 2) sid_node = node_child(&tree, a0, 1);
+            hp_node = node_child(tree, a0, 0);
+            if (a0->count >= 2) sid_node = node_child(tree, a0, 1);
         } else if (a0) {
             hp_node = a0;
             sid_node = ARG(1);
@@ -3554,10 +3596,10 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         if (arr && arr->kind == MPV_ARRAY) {
             char mmss[32];
             snprintf(mmss, sizeof(mmss), "%s", "");
-            mp_str_copy(node_child(&tree, arr, 0), mmss, sizeof(mmss));
+            mp_str_copy(node_child(tree, arr, 0), mmss, sizeof(mmss));
             st->timer_text[0] = '\0';
             snprintf(st->timer_text, sizeof(st->timer_text), "%s", mmss);
-            st->timer_ms = (int64_t)mp_num(node_child(&tree, arr, 2), 0);
+            st->timer_ms = (int64_t)mp_num(node_child(tree, arr, 2), 0);
             if (st->timer_ms > 0) {
                 struct timespec ts = {st->timer_ms / 1000,
                                       (st->timer_ms % 1000) * 1000000L};
@@ -3585,7 +3627,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         if (flat && flat->kind == MPV_ARRAY) {
             enum { AI_STRIDE = 9 };
             for (size_t off = 0; off + AI_STRIDE <= flat->count; off += AI_STRIDE) {
-                const MpNode *f0 = node_child(&tree, flat, off + 0);
+                const MpNode *f0 = node_child(tree, flat, off + 0);
                 int32_t raw_id = (int32_t)mp_num(f0, -1);
                 if (raw_id < 0 || raw_id >= 1000) continue;
                 /* Offset AI entity IDs into 10000+ namespace so they NEVER clobber
@@ -3593,12 +3635,12 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 Peer *p = peer_by_sid(st, 10000 + raw_id);
                 if (!p) continue;
                 p->is_bot_wire = 1;
-                p->x = mp_num(node_child(&tree, flat, off + 1), p->x);
-                p->y = mp_num(node_child(&tree, flat, off + 2), p->y);
-                p->z = mp_num(node_child(&tree, flat, off + 3), p->z);
-                p->vx = mp_num(node_child(&tree, flat, off + 4), p->vx);
-                p->vy = mp_num(node_child(&tree, flat, off + 5), p->vy);
-                p->vz = mp_num(node_child(&tree, flat, off + 6), p->vz);
+                p->x = mp_num(node_child(tree, flat, off + 1), p->x);
+                p->y = mp_num(node_child(tree, flat, off + 2), p->y);
+                p->z = mp_num(node_child(tree, flat, off + 3), p->z);
+                p->vx = mp_num(node_child(tree, flat, off + 4), p->vx);
+                p->vy = mp_num(node_child(tree, flat, off + 5), p->vy);
+                p->vz = mp_num(node_child(tree, flat, off + 6), p->vz);
                 p->seen = 1;
                 policy_feed_peer(st, p);
             }
@@ -3611,11 +3653,11 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
             for (size_t i = 0; i < arr->count; i++) {
-                const MpNode *n = node_child(&tree, arr, i);
+                const MpNode *n = node_child(tree, arr, i);
                 if (!n) continue;
                 if (n->kind == MPV_ARRAY) {
                     /* [sid, ...] per bot. */
-                    int32_t sid = (int32_t)mp_num(node_child(&tree, n, 0), -1);
+                    int32_t sid = (int32_t)mp_num(node_child(tree, n, 0), -1);
                     Peer *p = peer_by_sid(st, sid);
                     if (p) p->is_bot_wire = 1;
                 } else {
@@ -3635,9 +3677,9 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
             char sender[64];
             msg[0] = '\0';
             sender[0] = '\0';
-            mp_str_copy(node_child(&tree, arr, 0), msg, sizeof(msg));
+            mp_str_copy(node_child(tree, arr, 0), msg, sizeof(msg));
             if (arr->count >= 2) {
-                mp_str_copy(node_child(&tree, arr, 1), sender, sizeof(sender));
+                mp_str_copy(node_child(tree, arr, 1), sender, sizeof(sender));
             }
             if (msg[0]) {
                 char combined[256];
@@ -3667,10 +3709,10 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
          * the shooter and the hit point, so it is a real combat signal. */
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY && arr->count >= 2) {
-            int32_t sid = (int32_t)mp_num(node_child(&tree, arr, 0), -1);
-            double tx = mp_num(node_child(&tree, arr, 1), 0.0);
-            double ty = mp_num(node_child(&tree, arr, 2), 0.0);
-            double tz = mp_num(node_child(&tree, arr, 3), 0.0);
+            int32_t sid = (int32_t)mp_num(node_child(tree, arr, 0), -1);
+            double tx = mp_num(node_child(tree, arr, 1), 0.0);
+            double ty = mp_num(node_child(tree, arr, 2), 0.0);
+            double tz = mp_num(node_child(tree, arr, 3), 0.0);
             Peer *p = peer_by_sid(st, sid);
             if (p) {
                 p->tracer_x = tx;
@@ -3686,7 +3728,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
             char uid[64];
-            mp_str_copy(node_child(&tree, arr, 0), uid, sizeof(uid));
+            mp_str_copy(node_child(tree, arr, 0), uid, sizeof(uid));
             if (uid[0]) {
                 snprintf(st->uid, sizeof(st->uid), "%s", uid);
                 log_msg("uid = %s", uid);
@@ -3697,22 +3739,22 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
             char c[16];
-            mp_str_copy(node_child(&tree, arr, 0), c, sizeof(c));
+            mp_str_copy(node_child(tree, arr, 0), c, sizeof(c));
             log_msg("lobby country = %s", c);
         }
     } else if (mp_str_eq(wire_node, "ts") != 0) {
         /* TEAM_SCORE ("ts"): the team scoreboard. */
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY && arr->count >= 2) {
-            st->team_score_a = (int)mp_num(node_child(&tree, arr, 0), 0);
-            st->team_score_b = (int)mp_num(node_child(&tree, arr, 1), 0);
+            st->team_score_a = (int)mp_num(node_child(tree, arr, 0), 0);
+            st->team_score_b = (int)mp_num(node_child(tree, arr, 1), 0);
         }
     } else if (mp_str_eq(wire_node, "inst-id") != 0) {
         /* INST_ID: the server assigns our instance id. */
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
             char id[64];
-            mp_str_copy(node_child(&tree, arr, 0), id, sizeof(id));
+            mp_str_copy(node_child(tree, arr, 0), id, sizeof(id));
             if (id[0]) {
                 snprintf(st->instance_id, sizeof(st->instance_id), "%s", id);
                 log_msg("instance id = %s", id);
@@ -3724,8 +3766,8 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
             for (size_t i = 0; i + 1 < arr->count; i++) {
-                const MpNode *k = node_child(&tree, arr, i);
-                const MpNode *v = node_child(&tree, arr, i + 1);
+                const MpNode *k = node_child(tree, arr, i);
+                const MpNode *v = node_child(tree, arr, i + 1);
                 char key[64];
                 mp_str_copy(k, key, sizeof(key));
                 if (strcmp(key, "mapIndex") == 0 || strcmp(key, "map") == 0) {
@@ -3752,7 +3794,7 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         if (a0) {
             double sp = -1.0;
             if (a0->kind == MPV_ARRAY && a0->count >= 1) {
-                sp = mp_num(node_child(&tree, a0, 0), -1.0);
+                sp = mp_num(node_child(tree, a0, 0), -1.0);
             } else if (a0->kind == MPV_UINT || a0->kind == MPV_INT || a0->kind == MPV_F64) {
                 sp = mp_num(a0, -1.0);
             }
@@ -3784,17 +3826,21 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         log_msg("SYNC_FAILED code=%d, dropping input window", code);
         st->sync_failed++;
         st->need_resync = 1;
+        memset(st->input_hist, 0, sizeof(st->input_hist));
+        st->pred_corr_x = 0.0;
+        st->pred_corr_y = 0.0;
+        st->pred_corr_z = 0.0;
     } else if (mp_str_eq(wire_node, "7") != 0) {
         /* UPDATE_LEADERS: [sid, score, ...] (or flat pairs/triples). Keeps the local scoreboard. */
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
-            int32_t sid = (int32_t)mp_num(node_child(&tree, arr, 0), -1);
-            int score = (int)mp_num(node_child(&tree, arr, 1), 0);
+            int32_t sid = (int32_t)mp_num(node_child(tree, arr, 0), -1);
+            int score = (int)mp_num(node_child(tree, arr, 1), 0);
             Peer *p = peer_by_sid(st, sid);
             if (p) {
                 p->score = score;
-                if (arr->count >= 3) p->kills = (int)mp_num(node_child(&tree, arr, 2), p->kills);
-                if (arr->count >= 4) p->deaths = (int)mp_num(node_child(&tree, arr, 3), p->deaths);
+                if (arr->count >= 3) p->kills = (int)mp_num(node_child(tree, arr, 2), p->kills);
+                if (arr->count >= 4) p->deaths = (int)mp_num(node_child(tree, arr, 3), p->deaths);
                 policy_feed_peer(st, p);
             }
             st->leader_updates++;
@@ -3804,9 +3850,9 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
          * reserve count to decide a reload. */
         const MpNode *arr = ARG(0);
         if (arr && arr->kind == MPV_ARRAY) {
-            int32_t sid = (int32_t)mp_num(node_child(&tree, arr, 0), -1);
-            int mag = (int)mp_num(node_child(&tree, arr, 1), 0);
-            int reserve = (int)mp_num(node_child(&tree, arr, 2), 0);
+            int32_t sid = (int32_t)mp_num(node_child(tree, arr, 0), -1);
+            int mag = (int)mp_num(node_child(tree, arr, 1), 0);
+            int reserve = (int)mp_num(node_child(tree, arr, 2), 0);
             Peer *p = peer_by_sid(st, sid);
             if (p) {
                 p->ammo = mag;
@@ -3831,10 +3877,10 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
                 weapon_id = (int)mp_num(kill_info, -1);
             } else if (kill_info->kind == MPV_MAP) {
                 for (size_t mi = 0; mi < kill_info->count; mi++) {
-                    size_t k_idx = tree.links[kill_info->link_at + mi * 2];
-                    size_t v_idx = tree.links[kill_info->link_at + mi * 2 + 1];
-                    const MpNode *kn = &tree.nodes[k_idx];
-                    const MpNode *vn = &tree.nodes[v_idx];
+                    size_t k_idx = tree->links[kill_info->link_at + mi * 2];
+                    size_t v_idx = tree->links[kill_info->link_at + mi * 2 + 1];
+                    const MpNode *kn = &tree->nodes[k_idx];
+                    const MpNode *vn = &tree->nodes[v_idx];
                     if (mp_str_eq(kn, "wId") != 0 && vn->kind != MPV_NIL) {
                         weapon_id = (int)mp_num(vn, -1);
                         break;
@@ -3891,12 +3937,6 @@ static void handle_s2c(KrState *st, Transport *t, const uint8_t *payload, size_t
         st->server_error_count++;
         snprintf(st->server_error, sizeof(st->server_error), "%s", m);
         capture_event(st, "server_error", -1, 0.0, m);
-    } else if (mp_str_eq(wire_node, "sb") != 0) {
-        /* S2C speech bubble. crates/kr-connect/src/wire.rs:656 maps "sb" to
-         * S2cPacket::SpeechBubble and the server sends it to confirm the
-         * C2S ["sb", "welc", name] welcome packet. It is benign, so record
-         * it as a handled event instead of an unknown frame. */
-        capture_event(st, "speech_bubble", -1, 0.0, NULL);
     } else {
         /* Unknown frame type. Log it once per type so the shard records what
          * the server actually sent and a missing handler is visible instead
@@ -3933,6 +3973,8 @@ static void http_extra_add(HttpExtraHeaders *h, const char *line) {
     h->len += n;
     h->buf[h->len] = '\0';
 }
+
+static void base64_encode(const uint8_t *data, size_t len, char *out, size_t cap);
 
 static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHeaders *extra,
                        HttpResp *out) {
@@ -4011,21 +4053,22 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
     Transport t;
     memset(&t, 0, sizeof(t));
     if (proxy_host[0]) {
-        t.fd = tcp_connect(proxy_host, proxy_port, 10);
-        if (t.fd < 0) return -1;
         if (use_tls) {
             /* https through an HTTP proxy: CONNECT the tunnel first, then run
              * TLS over it, then issue the plain GET inside the tunnel. */
             char peer[320];
-            close(t.fd);
             t.fd = http_connect(proxy_url, host, port, peer, sizeof(peer));
             if (t.fd < 0) return -1;
             log_msg("http_get: tunnel established to %s:%d via %s:%d", host, port, proxy_host,
                     proxy_port);
             if (start_tls(&t, host) != 0) {
+                ssl_close(&t);
                 close(t.fd);
                 return -1;
             }
+        } else {
+            t.fd = tcp_connect(proxy_host, proxy_port, 10);
+            if (t.fd < 0) return -1;
         }
         char req[2048];
         int n = snprintf(req, sizeof(req),
@@ -4035,30 +4078,35 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
         if (proxy_user[0] || proxy_pass[0]) {
             char raw[400], enc[600];
             int rl = snprintf(raw, sizeof(raw), "%s:%s", proxy_user, proxy_pass);
-            static const char *b64 =
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-            size_t el = 0, i = 0;
-            while ((size_t)i + 2 < (size_t)rl && el + 4 <= sizeof(enc)) {
-                uint32_t v = ((uint32_t)(uint8_t)raw[i] << 16) | ((uint32_t)(uint8_t)raw[i + 1] << 8) |
-                             ((uint32_t)(uint8_t)raw[i + 2]);
-                enc[el++] = (uint8_t)b64[(v >> 18) & 0x3f];
-                enc[el++] = (uint8_t)b64[(v >> 12) & 0x3f];
-                enc[el++] = (uint8_t)b64[(v >> 6) & 0x3f];
-                enc[el++] = (uint8_t)b64[v & 0x3f];
-                i += 3;
-            }
-            enc[el] = '\0';
+            base64_encode((const uint8_t *)raw, rl > 0 ? (size_t)rl : 0, enc, sizeof(enc));
             n = snprintf(req, sizeof(req),
                          "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: kn_krunker/1\r\n"
                          "Accept: application/json\r\nProxy-Authorization: Basic %s\r\n",
-                         path, host, (const char *)enc);
+                         path, host, enc);
+        }
+        if (n <= 0 || (size_t)n >= sizeof(req)) {
+            ssl_close(&t);
+            close(t.fd);
+            return -1;
         }
         if (extra && extra->len) {
-            n += snprintf(req + n, sizeof(req) - (size_t)n, "%s", extra->buf);
+            int en = snprintf(req + n, sizeof(req) - (size_t)n, "%s", extra->buf);
+            if (en < 0 || (size_t)en >= sizeof(req) - (size_t)n) {
+                ssl_close(&t);
+                close(t.fd);
+                return -1;
+            }
+            n += en;
         }
-        n += snprintf(req + n, sizeof(req) - (size_t)n, "Connection: close\r\n\r\n");
-        if (n <= 0 || (size_t)n >= sizeof(req) ||
-            transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+        int cn = snprintf(req + n, sizeof(req) - (size_t)n, "Connection: close\r\n\r\n");
+        if (cn < 0 || (size_t)cn >= sizeof(req) - (size_t)n) {
+            ssl_close(&t);
+            close(t.fd);
+            return -1;
+        }
+        n += cn;
+        if (transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+            ssl_close(&t);
             close(t.fd);
             return -1;
         }
@@ -4067,6 +4115,7 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
         if (t.fd < 0) return -1;
         if (use_tls) {
             if (start_tls(&t, host) != 0) {
+                ssl_close(&t);
                 close(t.fd);
                 return -1;
             }
@@ -4076,12 +4125,29 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
                          "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: kn_krunker/1\r\n"
                          "Accept: application/json\r\n",
                          path, host);
-        if (extra && extra->len) {
-            n += snprintf(req + n, sizeof(req) - (size_t)n, "%s", extra->buf);
+        if (n <= 0 || (size_t)n >= sizeof(req)) {
+            ssl_close(&t);
+            close(t.fd);
+            return -1;
         }
-        n += snprintf(req + n, sizeof(req) - (size_t)n, "Connection: close\r\n\r\n");
-        if (n <= 0 || (size_t)n >= sizeof(req) ||
-            transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+        if (extra && extra->len) {
+            int en = snprintf(req + n, sizeof(req) - (size_t)n, "%s", extra->buf);
+            if (en < 0 || (size_t)en >= sizeof(req) - (size_t)n) {
+                ssl_close(&t);
+                close(t.fd);
+                return -1;
+            }
+            n += en;
+        }
+        int cn = snprintf(req + n, sizeof(req) - (size_t)n, "Connection: close\r\n\r\n");
+        if (cn < 0 || (size_t)cn >= sizeof(req) - (size_t)n) {
+            ssl_close(&t);
+            close(t.fd);
+            return -1;
+        }
+        n += cn;
+        if (transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+            ssl_close(&t);
             close(t.fd);
             return -1;
         }
@@ -4098,6 +4164,7 @@ static int http_get_ex(const char *url, const char *proxy_url, const HttpExtraHe
         out->body[blen] = '\0';
         if (blen + 1 >= sizeof(out->body)) break;
     }
+    ssl_close(&t);
     close(t.fd);
     char *hdr_end = strstr(out->body, "\r\n\r\n");
     if (!hdr_end) {
@@ -4197,8 +4264,7 @@ static int http_post_json(const char *url, const char *proxy_url, const char *bo
     int n = snprintf(req, sizeof(req),
                      "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n"
                      "Content-Type: application/json\r\nAccept: */*\r\n"
-                     "Accept-Language: en-US,en;q=0.6\r\n"
-                     "Connection: close\r\n",
+                     "Accept-Language: en-US,en;q=0.6\r\n",
                      path, host, KN_BROWSER_UA);
     if (origin && *origin) {
         n += snprintf(req + n, sizeof(req) - (size_t)n, "Origin: %s\r\n", origin);
@@ -4209,6 +4275,7 @@ static int http_post_json(const char *url, const char *proxy_url, const char *bo
     n += snprintf(req + n, sizeof(req) - (size_t)n, "%s", body);
     if (n <= 0 || (size_t)n >= sizeof(req) ||
         transport_write(&t, (const uint8_t *)req, (size_t)n) != 0) {
+        ssl_close(&t);
         close(t.fd);
         return -1;
     }
@@ -4224,6 +4291,7 @@ static int http_post_json(const char *url, const char *proxy_url, const char *bo
         out->body[blen] = '\0';
         if (blen + 1 >= sizeof(out->body)) break;
     }
+    ssl_close(&t);
     close(t.fd);
     char *hdr_end = strstr(out->body, "\r\n\r\n");
     if (!hdr_end) return -1;
@@ -4300,8 +4368,6 @@ typedef struct {
      * egress IP. The pool then treats that egress as failed and re-picks a
      * different one instead of retrying the same gated IP. */
     int captcha_gated;
-    /* Print the enter frame bytes and exit. */
-    int dump_enter;
     const char *name;
     const char *summary_out;
     const char *title;
@@ -4583,10 +4649,36 @@ static int ws_handshake(Transport *t, const char *host, const char *path, const 
         log_msg("WS upgrade rejected: %s", line);
         return -1;
     }
+    int saw_upgrade = 0;
+    int saw_conn = 0;
+    int saw_accept = 0;
     while (1) {
         ln = transport_read_line(t, line, sizeof(line), 5000);
-        if (ln <= 0) break;
-        if (line[0] == '\0') break;
+        if (ln < 0) {
+            log_msg("WS upgrade EOF/error while reading headers");
+            return -1;
+        }
+        if (ln == 0 || line[0] == '\0') break;
+        char lower[1024];
+        size_t li = 0;
+        for (; line[li] && li + 1 < sizeof(lower); li++) {
+            lower[li] = (char)tolower((unsigned char)line[li]);
+        }
+        lower[li] = '\0';
+        if (strncmp(lower, "upgrade:", 8) == 0 && strstr(lower + 8, "websocket") != NULL) {
+            saw_upgrade = 1;
+        } else if (strncmp(lower, "connection:", 11) == 0 && strstr(lower + 11, "upgrade") != NULL) {
+            saw_conn = 1;
+        } else if (strncmp(lower, "sec-websocket-accept:", 21) == 0) {
+            const char *v = line + 21;
+            while (*v == ' ' || *v == '\t') v++;
+            if (*v != '\0') saw_accept = 1;
+        }
+    }
+    if (!saw_upgrade || !saw_conn || !saw_accept) {
+        log_msg("WS upgrade missing required headers (upgrade=%d conn=%d accept=%d)",
+                saw_upgrade, saw_conn, saw_accept);
+        return -1;
     }
     return 0;
 }
@@ -5077,6 +5169,7 @@ static int run_session(KrConfig *cfg) {
 
     if (use_tls) {
         if (start_tls(&t, host) != 0) {
+            ssl_close(&t);
             close(t.fd);
             return 1;
         }
@@ -5097,7 +5190,11 @@ static int run_session(KrConfig *cfg) {
         snprintf(ws_path, sizeof(ws_path), "%.*s", (int)(sizeof(ws_path) - 1), path);
     } else {
         char client_key[64];
+        char genc[256], cenc[192], nenc[128];
         snprintf(client_key, sizeof(client_key), "kn-c11-%d", (int)getpid());
+        url_encode(game_id, genc, sizeof(genc));
+        url_encode(client_key, cenc, sizeof(cenc));
+        url_encode(st.session_nonce, nenc, sizeof(nenc));
         const char *q = strchr(path, '?');
         char base[1024];
         if (q) {
@@ -5109,7 +5206,7 @@ static int run_session(KrConfig *cfg) {
             snprintf(base, sizeof(base), "%.*s", (int)(sizeof(base) - 1), path);
         }
         snprintf(ws_path, sizeof(ws_path), "%s?gameId=%s&clientKey=%s&at=%s&luau=2", base,
-                 game_id, client_key, st.session_nonce);
+                 genc, cenc, nenc);
     }
     /* The krunker client always sends the site origin, NOT the lobby origin.
      * The public lobby rejects the handshake with HTTP 400 when Origin is
@@ -5122,6 +5219,7 @@ static int run_session(KrConfig *cfg) {
         snprintf(origin, sizeof(origin), "http%s://%s", use_tls ? "s" : "", host);
     log_msg("WS handshake: host=%s origin=%s path_len=%zu", host, origin, strlen(ws_path));
     if (ws_handshake(&t, host, ws_path, origin) != 0) {
+        ssl_close(&t);
         close(t.fd);
         return 1;
     }
@@ -5159,10 +5257,11 @@ static int run_session(KrConfig *cfg) {
     st.shard.fp = fopen(shard_path, "wb");
     if (!st.shard.fp) {
         log_msg("cannot open shard %s", shard_path);
+        ssl_close(&t);
         close(t.fd);
         return 1;
     }
-    setvbuf(st.shard.fp, NULL, _IOLBF, 0);
+    setvbuf(st.shard.fp, NULL, _IOFBF, 65536);
     snprintf(st.match_id, sizeof(st.match_id), "%s_%lld", game_id, ts);
     snprintf(st.round_id, sizeof(st.round_id), "round-1");
     snprintf(st.room_id, sizeof(st.room_id), "%s", game_id);
@@ -5205,6 +5304,7 @@ static int run_session(KrConfig *cfg) {
     if (!frame) {
         ctrl_sock_close(&st);
         fclose(st.shard.fp);
+        ssl_close(&t);
         close(t.fd);
         return 1;
     }
@@ -5384,7 +5484,7 @@ static int run_session(KrConfig *cfg) {
                     int p = st.keepalive_pulse++;
                     move_dir = (p & 1) ? 0 : 4;
                     yaw_milli += (p & 1) ? 25.0 : -25.0;
-                    if ((p % 3) == 0) shoot = 1;
+                    if (!st.self_dead && (p % 3) == 0) shoot = 1;
                     st.last_active_input_mono = now;
                     log_msg("anti-inactivity keepalive pulse=%d move_dir=%d shoot=%d dead=%d",
                             p + 1, move_dir, shoot, st.self_dead);
@@ -5419,6 +5519,8 @@ static int run_session(KrConfig *cfg) {
                     InputHist *ih = &st.input_hist[send_seq & 63];
                     ih->seq = send_seq;
                     ih->yaw = self ? self->yaw : (yaw_milli / 1000.0);
+                    ih->pitch = self ? self->pitch : (pitch_milli / 1000.0);
+                    ih->dt_ms = INPUT_DT_MS;
                     ih->move_dir = move_dir;
                     ih->jump = jump;
                     ih->crouch = crouch;
@@ -5455,10 +5557,11 @@ static int run_session(KrConfig *cfg) {
                     if (isfinite(d) && d > 0.0 && d < 5000.0) cdt = d;
                 }
                 last_state_ms = t_ms;
-                /* Decay visual reconciliation offset toward authoritative server pos. */
-                st.pred_corr_x *= 0.78;
-                st.pred_corr_y *= 0.78;
-                st.pred_corr_z *= 0.78;
+                /* Time-based decay of visual reconciliation offset toward authoritative server pos. */
+                double decay = pow(0.78, (cdt > 0.0 ? cdt : INPUT_DT_MS) / INPUT_DT_MS);
+                st.pred_corr_x *= decay;
+                st.pred_corr_y *= decay;
+                st.pred_corr_z *= decay;
                 if (fabs(st.pred_corr_x) < 0.05) st.pred_corr_x = 0.0;
                 if (fabs(st.pred_corr_y) < 0.05) st.pred_corr_y = 0.0;
                 if (fabs(st.pred_corr_z) < 0.05) st.pred_corr_z = 0.0;
@@ -5488,7 +5591,30 @@ static int run_session(KrConfig *cfg) {
         }
         size_t flen = 0;
         uint8_t opcode = 0;
-        int r = ws_read_frame(&t, frame, WS_MAX_FRAME, &flen, &opcode, poll_ms);
+        int r = -2;
+        int ws_ready = (t.ssl && SSL_pending(t.ssl) > 0) ? 1 : 0;
+        if (!ws_ready && st.ctrl_fd >= 0) {
+            struct pollfd pfds[2];
+            pfds[0].fd = t.fd;
+            pfds[0].events = POLLIN;
+            pfds[0].revents = 0;
+            pfds[1].fd = st.ctrl_fd;
+            pfds[1].events = POLLIN;
+            pfds[1].revents = 0;
+            int pr = poll(pfds, 2, poll_ms);
+            if (pr > 0) {
+                if (pfds[1].revents & POLLIN) ctrl_drain(&st, &t);
+                if (pfds[0].revents & (POLLIN | POLLERR | POLLHUP)) ws_ready = 1;
+            } else if (pr < 0 && errno != EINTR) {
+                r = -1;
+            }
+        } else {
+            ws_ready = 1;
+        }
+        if (ws_ready && r != -1) {
+            r = ws_read_frame(&t, frame, WS_MAX_FRAME, &flen, &opcode,
+                              (st.ctrl_fd >= 0) ? 0 : poll_ms);
+        }
         if (r == 1) {
             last_s2c_mono = now_monotonic();
             if (opcode == 0x02 || opcode == 0x01) {
@@ -5558,11 +5684,7 @@ static int run_session(KrConfig *cfg) {
     }
     ctrl_sock_close(&st);
     free(frame);
-    if (t.ssl) {
-        SSL_shutdown(t.ssl);
-        SSL_free(t.ssl);
-        t.ssl = NULL;
-    }
+    ssl_close(&t);
     close(t.fd);
     mp_buf_free(&st.c2s_buf);
     mp_tree_free(&st.s2c_tree);
@@ -5641,9 +5763,20 @@ static int run_session(KrConfig *cfg) {
                 game_id[0] ? game_id : "unknown", st.map_index);
         return 3;
     }
-    if (st.server_error_seen && st.span_ms < (int64_t)(cfg->duration_s * 1000.0 * 0.5)) {
-        log_msg("session cut short by server: span=%lldms error='%s'",
-                (long long)st.span_ms, st.server_error);
+    if (strcmp(st.end_reason, "s2c_stall_timeout") == 0 ||
+        strcmp(st.end_reason, "spawn_timeout") == 0 ||
+        strcmp(st.end_reason, "transport_error") == 0 ||
+        strcmp(st.end_reason, "write_error") == 0) {
+        log_msg("session failed with end_reason=%s span=%lldms",
+                st.end_reason, (long long)st.span_ms);
+        return 2;
+    }
+    if ((st.server_error_seen ||
+         strcmp(st.end_reason, "peer_closed") == 0 ||
+         strcmp(st.end_reason, "server_close_frame") == 0) &&
+        st.span_ms < (int64_t)(cfg->duration_s * 1000.0 * 0.5)) {
+        log_msg("session cut short (%s): span=%lldms error='%s'",
+                st.end_reason, (long long)st.span_ms, st.server_error);
         return 2;
     }
     return 0;
@@ -6106,8 +6239,6 @@ int main(int argc, char **argv) {
             cfg.class_index = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--trace") == 0) {
             cfg.trace = 1;
-        } else if (strcmp(argv[i], "--dump-enter") == 0) {
-            cfg.dump_enter = 1;
         } else if (strcmp(argv[i], "--generate-token") == 0) {
             cfg.generate_token = 1;
         } else if (strcmp(argv[i], "--anonymous-login") == 0) {
@@ -6138,22 +6269,6 @@ int main(int argc, char **argv) {
         }
     }
     if (self_test) return run_self_test();
-
-    /* --dump-enter: print the canonical enter frame bytes and exit, so the
-     * bytes can be diffed against the shipped Rust encoder. */
-    if (cfg.dump_enter) {
-        MpBuf eb;
-        mp_buf_init(&eb, 4096);
-        if (build_enter_payload(&eb, cfg.class_index, "Guest") < 0) {
-            fprintf(stderr, "error: enter payload build failed\n");
-            return 1;
-        }
-        printf("EN_BYTES ");
-        for (size_t i = 0; i < eb.len; i++) printf("%02x", eb.buf[i]);
-        printf("\n");
-        mp_buf_free(&eb);
-        return 0;
-    }
 
     /* --anonymous-login: get a crucible anonymous accessToken and exit. */
     if (cfg.anonymous_login) {
@@ -6391,6 +6506,7 @@ int main(int argc, char **argv) {
                 snprintf(tried[n_tried], sizeof(tried[0]), "%s", cfg.selected_egress);
                 n_tried++;
             }
+            int was_captcha_gated = cfg.captcha_gated;
             if (cfg.captcha_gated) {
                 log_msg("warp pool: egress %s exhausted token-refresh retries, re-picking",
                         cfg.selected_egress);
@@ -6407,7 +6523,7 @@ int main(int argc, char **argv) {
                  * answered CaptchaRequired there is no point going back to
                  * it, so say so instead of burning a 4x15s retry loop on a
                  * known-gated IP. */
-                if (cfg.captcha_gated) {
+                if (was_captcha_gated) {
                     log_msg("warp pool: every healthy egress failed and the residential fallback "
                             "is captcha gated, giving up on this attempt");
                     return 1;
@@ -6455,9 +6571,8 @@ int main(int argc, char **argv) {
                     /* Clear the exclusion list so a healthy egress can be
                      * picked again on this retry. */
                     n_tried = 0;
-                    /* The attempt counter must advance, otherwise this
-                     * continue is an infinite loop. */
-                    if (++attempt >= 8) {
+                    /* The for-loop header advances attempt; stop here on the last iteration. */
+                    if (attempt + 1 >= 8) {
                         log_msg("warp pool: exhausted all attempts, giving up");
                         return 1;
                     }

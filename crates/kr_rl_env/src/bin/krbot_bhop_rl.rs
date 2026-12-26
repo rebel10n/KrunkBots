@@ -47,6 +47,9 @@ struct Config {
     mode_id: i32,
 }
 
+struct SendEnv(KrunkerEnv);
+unsafe impl Send for SendEnv {}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct EvalMetrics {
     steps: u64,
@@ -55,7 +58,7 @@ struct EvalMetrics {
     top_speed: f64,
     max_bhop_chain: f64,
     cov: f64,
-    stuck_pct: f64,
+    ended_stuck_pct: f64,
     stuck_events: u32,
     ended_stuck_count: u32,
     vis_ticks: u64,
@@ -93,7 +96,7 @@ impl EvalMetrics {
         mean_reward: f64,
     ) -> Self {
         let n = episodes.max(1) as f64;
-        let stuck_pct = 100.0 * (ended_stuck_count as f64) / n;
+        let ended_stuck_pct = 100.0 * (ended_stuck_count as f64) / n;
         let stuck_events_per_ep = (stuck_events as f64) / n;
         let aim_lock_pct = if vis_ticks > 0 {
             100.0 * (lock_ticks as f64) / (vis_ticks as f64)
@@ -110,7 +113,7 @@ impl EvalMetrics {
 
         // Explicit efficiency + traversal + combat composite scoring.
         let speed_score = mean_speed + 2.5 * max_bhop_chain;
-        let nav_score = 0.60 * cov - 0.50 * stuck_pct - 0.08 * stuck_events_per_ep;
+        let nav_score = 0.60 * cov - 0.50 * ended_stuck_pct - 0.08 * stuck_events_per_ep;
         let combat_score =
             aim_lock_pct + 0.60 * hit_rate_pct + 6.0 * kills_per_ep - 1.5 * deaths_per_ep;
         let fitness =
@@ -123,7 +126,7 @@ impl EvalMetrics {
             top_speed,
             max_bhop_chain,
             cov,
-            stuck_pct,
+            ended_stuck_pct,
             stuck_events,
             ended_stuck_count,
             vis_ticks,
@@ -531,21 +534,24 @@ fn eval_candidate_on_maps(
 
 fn eval_parallel_maps(
     params: &[f32],
-    map_dir: Option<&str>,
+    worker_envs: &mut [SendEnv],
     maps: &[i32],
     seeds: &[u64],
     mode_id: i32,
     max_steps: u32,
-    threads: usize,
 ) -> Result<EvalMetrics, String> {
     let n_jobs = maps.len();
-    let n_threads = threads.min(n_jobs).max(1);
+    let n_threads = worker_envs.len().min(n_jobs).max(1);
     let chunk = (n_jobs + n_threads - 1) / n_threads;
     let mut partials = vec![EvalMetrics::default(); n_threads];
 
     std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(n_threads);
-        for (t_idx, slot) in partials.iter_mut().enumerate() {
+        for (t_idx, (env_slot, slot)) in worker_envs
+            .iter_mut()
+            .zip(partials.iter_mut())
+            .enumerate()
+        {
             let start = t_idx * chunk;
             if start >= n_jobs {
                 break;
@@ -553,8 +559,14 @@ fn eval_parallel_maps(
             let end = (start + chunk).min(n_jobs);
             let slice = &maps[start..end];
             handles.push(s.spawn(move || {
-                let mut env = KrunkerEnv::new(map_dir).expect("KrunkerEnv init failed");
-                *slot = eval_candidate_on_maps(&mut env, params, slice, seeds, mode_id, max_steps);
+                *slot = eval_candidate_on_maps(
+                    &mut env_slot.0,
+                    params,
+                    slice,
+                    seeds,
+                    mode_id,
+                    max_steps,
+                );
             }));
         }
         for h in handles {
@@ -675,15 +687,18 @@ fn main() {
         parity_err
     );
 
+    let mut worker_envs: Vec<SendEnv> = (0..cfg.threads)
+        .map(|_| SendEnv(KrunkerEnv::new(cfg.map_dir.as_deref()).expect("worker KrunkerEnv init")))
+        .collect();
+
     let base_t0 = Instant::now();
     let baseline = eval_parallel_maps(
         &init_theta,
-        cfg.map_dir.as_deref(),
+        &mut worker_envs,
         &cfg.maps,
         &EVAL_SEEDS,
         cfg.mode_id,
         cfg.eval_steps,
-        cfg.threads,
     )
     .unwrap_or_else(|e| {
         eprintln!("error: baseline eval failed: {e}");
@@ -691,13 +706,13 @@ fn main() {
     });
     let base_sps = (baseline.steps as f64) / base_t0.elapsed().as_secs_f64().max(1e-9);
     println!(
-        "BASELINE steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% stuck_pct={:.1}% stuck_ev={} kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3}",
+        "BASELINE steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% ended_stuck_pct={:.1}% stuck_ev={} kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3}",
         base_sps,
         baseline.mean_speed,
         baseline.top_speed,
         baseline.max_bhop_chain,
         baseline.cov,
-        baseline.stuck_pct,
+        baseline.ended_stuck_pct,
         baseline.stuck_events,
         baseline.kills,
         baseline.deaths,
@@ -720,6 +735,7 @@ fn main() {
     let total_cands = half * 2;
     let mut adam_m = vec![0.0f32; TOTAL_PARAMS];
     let mut adam_v = vec![0.0f32; TOTAL_PARAMS];
+    let mut grad = vec![0.0f32; TOTAL_PARAMS];
     let beta1: f32 = 0.9;
     let beta2: f32 = 0.999;
     let adam_eps: f32 = 1e-8;
@@ -748,17 +764,19 @@ fn main() {
 
         let theta_ref = &theta;
         let noises_ref = &noises;
-        let map_dir_ref = cfg.map_dir.as_deref();
         let train_maps_ref = &train_maps;
         let mode_id = cfg.mode_id;
         let train_steps = cfg.train_steps;
 
         std::thread::scope(|s| {
             let mut handles = Vec::with_capacity(n_threads);
-            for (t_idx, out_slice) in cand_metrics.chunks_mut(chunk_size).enumerate() {
+            for (t_idx, (env_slot, out_slice)) in worker_envs
+                .iter_mut()
+                .zip(cand_metrics.chunks_mut(chunk_size))
+                .enumerate()
+            {
                 let start_idx = t_idx * chunk_size;
                 handles.push(s.spawn(move || {
-                    let mut env = KrunkerEnv::new(map_dir_ref).expect("worker KrunkerEnv init");
                     let mut cand_params = vec![0.0f32; TOTAL_PARAMS];
                     for (local_i, slot) in out_slice.iter_mut().enumerate() {
                         let cand_idx = start_idx + local_i;
@@ -771,7 +789,7 @@ fn main() {
                                 .clamp(-MAX_ABS_WEIGHT, MAX_ABS_WEIGHT);
                         }
                         *slot = eval_candidate_on_maps(
-                            &mut env,
+                            &mut env_slot.0,
                             &cand_params,
                             train_maps_ref,
                             &train_seeds,
@@ -806,13 +824,16 @@ fn main() {
         let bc1 = 1.0 - beta1.powf(t_f);
         let bc2 = 1.0 - beta2.powf(t_f);
 
-        for j in 0..TOTAL_PARAMS {
-            let mut g = 0.0f32;
-            for p in 0..half {
-                let diff = (shaped[2 * p] - shaped[2 * p + 1]) as f32;
-                g += diff * noises[p][j];
+        grad.fill(0.0);
+        for p in 0..half {
+            let diff = (shaped[2 * p] - shaped[2 * p + 1]) as f32;
+            let eps = &noises[p];
+            for j in 0..TOTAL_PARAMS {
+                grad[j] += diff * eps[j];
             }
-            g *= grad_scale;
+        }
+        for j in 0..TOTAL_PARAMS {
+            let mut g = grad[j] * grad_scale;
             g -= cfg.anchor_decay * (theta[j] - init_theta[j]);
 
             adam_m[j] = beta1 * adam_m[j] + (1.0 - beta1) * g;
@@ -825,12 +846,11 @@ fn main() {
 
         let ev = eval_parallel_maps(
             &theta,
-            cfg.map_dir.as_deref(),
+            &mut worker_envs,
             &cfg.maps,
             &EVAL_SEEDS,
             cfg.mode_id,
             cfg.eval_steps,
-            cfg.threads,
         )
         .unwrap_or_else(|e| {
             eprintln!("error: round {round} eval failed: {e}");
@@ -855,12 +875,11 @@ fn main() {
         }
         let elite_ev = eval_parallel_maps(
             &elite,
-            cfg.map_dir.as_deref(),
+            &mut worker_envs,
             &cfg.maps,
             &EVAL_SEEDS,
             cfg.mode_id,
             cfg.eval_steps,
-            cfg.threads,
         )
         .unwrap_or_else(|e| {
             eprintln!("error: round {round} elite eval failed: {e}");
@@ -884,7 +903,7 @@ fn main() {
             "eval"
         };
         println!(
-            "ROUND {}/{} sigma={:.4} maps={:?} steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% stuck_pct={:.1}% kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3} [{}]",
+            "ROUND {}/{} sigma={:.4} maps={:?} steps/s={:.0} mean_speed={:.2} top_speed={:.2} max_bhop_chain={:.2} cov={:.1}% ended_stuck_pct={:.1}% kills={} deaths={} aim_lock_pct={:.2}% hit_rate={:.2}% mean_reward={:.3} speed_score={:.3} nav_score={:.3} combat_score={:.3} fitness={:.3} [{}]",
             round,
             cfg.rounds,
             sigma_t,
@@ -894,7 +913,7 @@ fn main() {
             shown.top_speed,
             shown.max_bhop_chain,
             shown.cov,
-            shown.stuck_pct,
+            shown.ended_stuck_pct,
             shown.kills,
             shown.deaths,
             shown.aim_lock_pct,
@@ -917,7 +936,7 @@ fn main() {
             std::process::exit(1);
         });
         println!(
-            "PROMOTED round={} elapsed_s={:.2} out={} mean_speed={:.2}->{:.2} top_speed={:.2}->{:.2} max_bhop_chain={:.2}->{:.2} cov={:.1}%->{:.1}% stuck_pct={:.1}%->{:.1}% kills={}->{} deaths={}->{} aim_lock_pct={:.2}%->{:.2}% hit_rate={:.2}%->{:.2}% mean_reward={:.3}->{:.3} speed_score={:.3}->{:.3} nav_score={:.3}->{:.3} combat_score={:.3}->{:.3} fitness={:.3}->{:.3}",
+            "PROMOTED round={} elapsed_s={:.2} out={} mean_speed={:.2}->{:.2} top_speed={:.2}->{:.2} max_bhop_chain={:.2}->{:.2} cov={:.1}%->{:.1}% ended_stuck_pct={:.1}%->{:.1}% kills={}->{} deaths={}->{} aim_lock_pct={:.2}%->{:.2}% hit_rate={:.2}%->{:.2}% mean_reward={:.3}->{:.3} speed_score={:.3}->{:.3} nav_score={:.3}->{:.3} combat_score={:.3}->{:.3} fitness={:.3}->{:.3}",
             best_round,
             elapsed,
             cfg.out_path.display(),
@@ -929,8 +948,8 @@ fn main() {
             best_metrics.max_bhop_chain,
             baseline.cov,
             best_metrics.cov,
-            baseline.stuck_pct,
-            best_metrics.stuck_pct,
+            baseline.ended_stuck_pct,
+            best_metrics.ended_stuck_pct,
             baseline.kills,
             best_metrics.kills,
             baseline.deaths,
